@@ -63,7 +63,9 @@ def env_sample_features(name: str, default: str) -> str:
     return value
 
 
-def make_encoder(n_embed: int, n_latent: int, n_inducing: int, n_layer: int, n_head: int) -> Encoder:
+def make_encoder(
+    n_embed: int, n_latent: int, n_inducing: int, n_layer: int, n_head: int
+) -> Encoder:
     return Encoder(
         n_layer=n_layer,
         n_inducing_points=n_inducing,
@@ -80,7 +82,9 @@ def make_encoder(n_embed: int, n_latent: int, n_inducing: int, n_layer: int, n_h
     )
 
 
-def make_decoder(n_tokens: int, n_embed: int, n_latent: int, n_inducing: int, n_layer: int, n_head: int) -> Decoder:
+def make_decoder(
+    n_tokens: int, n_embed: int, n_latent: int, n_inducing: int, n_layer: int, n_head: int
+) -> Decoder:
     return Decoder(
         n_genes=n_tokens,
         n_embed=n_embed,
@@ -142,7 +146,9 @@ def build_ae(n_genes: int, n_peaks: int) -> MultimodalAE:
     return MultimodalAE(ae_model=ae, ae_optimizer=lambda params: torch.optim.AdamW(params, lr=1e-4))
 
 
-def load_frozen_ae(n_genes: int, n_peaks: int, ckpt_path: Path, device: torch.device) -> MultimodalAE:
+def load_frozen_ae(
+    n_genes: int, n_peaks: int, ckpt_path: Path, device: torch.device
+) -> MultimodalAE:
     model = build_ae(n_genes, n_peaks).to(device)
     checkpoint = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     checkpoint_likelihood = (checkpoint.get("config") or {}).get("rna_likelihood")
@@ -156,9 +162,7 @@ def load_frozen_ae(n_genes: int, n_peaks: int, ckpt_path: Path, device: torch.de
             "Stage-2 requires a Stage-1 checkpoint trained with the modality-split "
             f"decoder contract, got {decoder_contract!r}"
         )
-    state_dict, legacy_keys_remapped = normalize_stage1_state_dict(
-        checkpoint["state_dict"]
-    )
+    state_dict, legacy_keys_remapped = normalize_stage1_state_dict(checkpoint["state_dict"])
     model.load_state_dict(state_dict, strict=True)
     print(
         json.dumps(
@@ -220,7 +224,7 @@ def compute_latent_stats(
     device: torch.device,
     max_batches: int = 0,
 ) -> dict[str, torch.Tensor]:
-    """计算 RNA/ATAC latent 的均值和标准差，用于稳定 Flow-DiT 训练。"""
+    """Compute latent statistics used to normalize Flow-DiT inputs."""
     count = 0
     sum_rna = None
     sum_atac = None
@@ -256,51 +260,14 @@ def compute_latent_stats(
     }
 
 
-def normalize_latents(z_rna: torch.Tensor, z_atac: torch.Tensor, stats: dict[str, torch.Tensor], device: torch.device):
+def normalize_latents(
+    z_rna: torch.Tensor, z_atac: torch.Tensor, stats: dict[str, torch.Tensor], device: torch.device
+):
     rna_mean = stats["rna_mean"].to(device)
     rna_std = stats["rna_std"].to(device)
     atac_mean = stats["atac_mean"].to(device)
     atac_std = stats["atac_std"].to(device)
     return (z_rna - rna_mean) / rna_std, (z_atac - atac_mean) / atac_std
-
-
-def flow_loss(
-    model: MultimodalDiT,
-    z_rna: torch.Tensor,
-    z_atac: torch.Tensor,
-    rna_to_atac_prob: float,
-    atac_to_rna_prob: float,
-    condition: dict[str, torch.Tensor] | None = None,
-) -> tuple[torch.Tensor, dict[str, float]]:
-    """线性 Rectified Flow 训练目标，同时混入双向翻译条件任务。"""
-    bsz = z_rna.shape[0]
-    t = torch.rand((bsz,), device=z_rna.device)
-    t_view = t.view(bsz, *([1] * (z_rna.ndim - 1)))
-    noise_rna = torch.randn_like(z_rna)
-    noise_atac = torch.randn_like(z_atac)
-    x_rna_t = (1.0 - t_view) * noise_rna + t_view * z_rna
-    x_atac_t = (1.0 - t_view) * noise_atac + t_view * z_atac
-    target_rna = z_rna - noise_rna
-    target_atac = z_atac - noise_atac
-
-    mode_rand = torch.rand((), device=z_rna.device).item()
-    if mode_rand < atac_to_rna_prob:
-        # ATAC -> RNA：ATAC latent 作为已知条件，RNA latent 从噪声流向真实数据。
-        pred_rna, _ = model(x_rna_t, z_atac, t, condition=None, mode="atac_to_rna")
-        loss = (pred_rna - target_rna).pow(2).mean()
-        mode = "atac_to_rna"
-    elif mode_rand < atac_to_rna_prob + rna_to_atac_prob:
-        # RNA -> ATAC：RNA latent 作为已知条件，ATAC latent 从噪声流向真实数据。
-        _, pred_atac = model(z_rna, x_atac_t, t, condition=None, mode="rna_to_atac")
-        loss = (pred_atac - target_atac).pow(2).mean()
-        mode = "rna_to_atac"
-    else:
-        pred_rna, pred_atac = model(x_rna_t, x_atac_t, t, condition=None, mode="joint")
-        loss_rna = (pred_rna - target_rna).pow(2).mean()
-        loss_atac = (pred_atac - target_atac).pow(2).mean()
-        loss = 0.5 * (loss_rna + loss_atac)
-        mode = "joint"
-    return loss, {"mode": mode, "t_mean": float(t.detach().mean().cpu())}
 
 
 def flow_loss_conditional(
@@ -346,13 +313,9 @@ def update_ema_model(
     model: MultimodalDiT,
     decay: float,
 ) -> None:
-    for ema_parameter, parameter in zip(
-        ema_model.parameters(), model.parameters(), strict=True
-    ):
+    for ema_parameter, parameter in zip(ema_model.parameters(), model.parameters(), strict=True):
         ema_parameter.mul_(decay).add_(parameter.detach(), alpha=1.0 - decay)
-    for ema_buffer, buffer in zip(
-        ema_model.buffers(), model.buffers(), strict=True
-    ):
+    for ema_buffer, buffer in zip(ema_model.buffers(), model.buffers(), strict=True):
         ema_buffer.copy_(buffer)
 
 
@@ -389,9 +352,7 @@ def evaluate_directional_validation(
         batch_size = int(z_rna.shape[0])
         t = torch.rand((batch_size,), generator=generator, device=device)
         t_view = t.view(batch_size, *([1] * (z_rna.ndim - 1)))
-        noise_rna = torch.randn(
-            z_rna.shape, generator=generator, device=device, dtype=z_rna.dtype
-        )
+        noise_rna = torch.randn(z_rna.shape, generator=generator, device=device, dtype=z_rna.dtype)
         noise_atac = torch.randn(
             z_atac.shape, generator=generator, device=device, dtype=z_atac.dtype
         )
@@ -416,12 +377,8 @@ def evaluate_directional_validation(
             force_drop_ids=False,
             mode="rna_to_atac",
         )
-        atac_to_rna = (
-            (pred_rna - target_rna).pow(2).reshape(batch_size, -1).mean(dim=1)
-        )
-        rna_to_atac = (
-            (pred_atac - target_atac).pow(2).reshape(batch_size, -1).mean(dim=1)
-        )
+        atac_to_rna = (pred_rna - target_rna).pow(2).reshape(batch_size, -1).mean(dim=1)
+        rna_to_atac = (pred_atac - target_atac).pow(2).reshape(batch_size, -1).mean(dim=1)
         atac_to_rna_sum += float(atac_to_rna.sum().cpu())
         rna_to_atac_sum += float(rna_to_atac.sum().cpu())
         cells += batch_size
@@ -436,8 +393,7 @@ def evaluate_directional_validation(
         "atac_to_rna_loss": atac_to_rna_loss,
         "rna_to_atac_loss": rna_to_atac_loss,
         "selection_loss": (
-            atac_to_rna_weight * atac_to_rna_loss
-            + rna_to_atac_weight * rna_to_atac_loss
+            atac_to_rna_weight * atac_to_rna_loss + rna_to_atac_weight * rna_to_atac_loss
         ),
         "cells": cells,
         "batches": batches,
@@ -502,9 +458,7 @@ def translate_latent_for_selection(
     target = initial_noise
     for step_idx in range(steps):
         t_value = float(step_idx) / float(steps)
-        t = torch.full(
-            (source.shape[0],), t_value, device=source.device, dtype=source.dtype
-        )
+        t = torch.full((source.shape[0],), t_value, device=source.device, dtype=source.dtype)
         if direction == "rna_to_atac":
             _, velocity = model(
                 source,
@@ -559,9 +513,7 @@ def evaluate_latent_distribution_validation(
         z_rna, z_atac = latents_from_batch(batch, ae)
         z_rna, z_atac = normalize_latents(z_rna, z_atac, stats, device)
         condition = {"cell_type": batch[ModelEnum.CELL_TYPE.value].long()}
-        noise_rna = torch.randn(
-            z_rna.shape, generator=generator, device=device, dtype=z_rna.dtype
-        )
+        noise_rna = torch.randn(z_rna.shape, generator=generator, device=device, dtype=z_rna.dtype)
         noise_atac = torch.randn(
             z_atac.shape, generator=generator, device=device, dtype=z_atac.dtype
         )
@@ -587,8 +539,7 @@ def evaluate_latent_distribution_validation(
     atac_to_rna_mmd, rna_bandwidth = multiscale_rbf_mmd2(true_rna, pred_rna)
     rna_to_atac_mmd, atac_bandwidth = multiscale_rbf_mmd2(true_atac, pred_atac)
     weighted_directional_mmd = (
-        atac_to_rna_weight * atac_to_rna_mmd
-        + rna_to_atac_weight * rna_to_atac_mmd
+        atac_to_rna_weight * atac_to_rna_mmd + rna_to_atac_weight * rna_to_atac_mmd
     )
     return {
         "atac_to_rna_mmd": float(atac_to_rna_mmd.cpu()),
@@ -662,9 +613,7 @@ def main() -> None:
         donor_key=os.environ.get("SCFLOW_DONOR_KEY", "sample_id"),
         donor_split_column=os.environ.get("SCFLOW_DONOR_SPLIT_COLUMN"),
         donor_train_label=os.environ.get("SCFLOW_DONOR_TRAIN_LABEL", "train"),
-        donor_validation_label=os.environ.get(
-            "SCFLOW_DONOR_VALIDATION_LABEL", "validation"
-        ),
+        donor_validation_label=os.environ.get("SCFLOW_DONOR_VALIDATION_LABEL", "validation"),
         donor_test_label=os.environ.get("SCFLOW_DONOR_TEST_LABEL", "sealed_test"),
         outer_train_label=os.environ.get("SCFLOW_OUTER_TRAIN_LABEL", "train"),
         inner_val_fraction=env_float("SCFLOW_INNER_VAL_FRACTION", 0.1),
@@ -679,7 +628,9 @@ def main() -> None:
     )
     datamodule.setup()
     if datamodule.num_cell_types is None:
-        raise RuntimeError("Flow-DiT cell type conditioning requires mdata.mod['rna'].obs['cell_type']")
+        raise RuntimeError(
+            "Flow-DiT cell type conditioning requires mdata.mod['rna'].obs['cell_type']"
+        )
     source_representation = "private"
     conditioning_contract = "source_only_private"
 
@@ -692,9 +643,7 @@ def main() -> None:
             "MMFLOW_LATENT_CACHE_MAX_CELLS_PER_SPLIT is permitted only when "
             "MMFLOW_SMOKE=1; formal caching must cover complete train/validation splits"
         )
-    cache_dir = Path(
-        env_str("MMFLOW_LATENT_CACHE_DIR", str(out_dir / "latent_cache"))
-    ).resolve()
+    cache_dir = Path(env_str("MMFLOW_LATENT_CACHE_DIR", str(out_dir / "latent_cache"))).resolve()
     cache_manifest: dict[str, object] | None = None
     ae: MultimodalAE | None
     if use_latent_cache:
@@ -715,9 +664,7 @@ def main() -> None:
         )
         cache_manifest = validate_latent_cache(cache_dir, provenance)
         if cache_manifest is None or rebuild_latent_cache:
-            ae = load_frozen_ae(
-                int(datamodule.n_genes), int(datamodule.n_peaks), ae_ckpt, device
-            )
+            ae = load_frozen_ae(int(datamodule.n_genes), int(datamodule.n_peaks), ae_ckpt, device)
             cache_split_datasets = {
                 "train": datamodule.train_dataset,
                 "validation": datamodule.val_dataset,
@@ -772,9 +719,7 @@ def main() -> None:
             flush=True,
         )
     else:
-        ae = load_frozen_ae(
-            int(datamodule.n_genes), int(datamodule.n_peaks), ae_ckpt, device
-        )
+        ae = load_frozen_ae(int(datamodule.n_genes), int(datamodule.n_peaks), ae_ckpt, device)
         train_loader = datamodule.train_dataloader()
         val_loader = datamodule.val_dataloader()
         validation_dataset_for_selection = datamodule.val_dataset
@@ -808,11 +753,15 @@ def main() -> None:
     torch.manual_seed(seed)
     np.random.seed(seed)
     first_batch = next(iter(train_loader))
-    first_batch = {k: v.to(device) if isinstance(v, torch.Tensor) else v for k, v in first_batch.items()}
+    first_batch = {
+        k: v.to(device) if isinstance(v, torch.Tensor) else v for k, v in first_batch.items()
+    }
     with torch.no_grad():
         z0_rna, z0_atac = latents_from_batch(first_batch, ae)
     if z0_rna.shape != z0_atac.shape:
-        raise ValueError(f"RNA and ATAC latent shapes must match for MultimodalDiT, got {z0_rna.shape} and {z0_atac.shape}")
+        raise ValueError(
+            f"RNA and ATAC latent shapes must match for MultimodalDiT, got {z0_rna.shape} and {z0_atac.shape}"
+        )
 
     stats_path = Path(env_str("MMFLOW_STATS_PATH", str(out_dir / "latent_stats.pt")))
     recompute_stats = env_int("MMFLOW_RECOMPUTE_STATS", 0) == 1
@@ -862,7 +811,7 @@ def main() -> None:
         cfg_dropout_prob=env_float("MMFLOW_CFG_DROPOUT", 0.1),
         condition_strategy="joint",
         feature_dim=cross_feature_dim,
-        backbone=backbone,  # "uvit" 开启 U-shaped skip connections；默认 "flat" 保持旧路径。
+        backbone=backbone,
     ).to(device)
     ema_rate = env_float("MMFLOW_EMA_RATE", 0.9999)
     if not 0.0 < ema_rate < 1.0:
@@ -909,12 +858,8 @@ def main() -> None:
         best_raw_validation = ckpt.get("best_raw_validation")
         best_ema_validation = ckpt.get("best_ema_validation")
         if ema_ckpt_path.exists():
-            ema_checkpoint = torch.load(
-                ema_ckpt_path, map_location="cpu", weights_only=False
-            )
-            ema_model.load_state_dict(
-                ema_checkpoint["model_state_dict"], strict=True
-            )
+            ema_checkpoint = torch.load(ema_ckpt_path, map_location="cpu", weights_only=False)
+            ema_model.load_state_dict(ema_checkpoint["model_state_dict"], strict=True)
         else:
             ema_model.load_state_dict(model.state_dict(), strict=True)
         print(f"Resumed Flow-DiT from step={step}, epoch={epoch}", flush=True)
@@ -951,9 +896,7 @@ def main() -> None:
             "selection_rna_to_atac_weight": selection_rna_to_atac_weight,
             "selection_atac_to_rna_weight": selection_atac_to_rna_weight,
         }
-        observed_resume_contract = {
-            key: resume_config.get(key) for key in required_resume_contract
-        }
+        observed_resume_contract = {key: resume_config.get(key) for key in required_resume_contract}
         if observed_resume_contract != required_resume_contract:
             raise RuntimeError(
                 "Refusing to resume a Flow checkpoint with a different task/selection contract: "
@@ -987,9 +930,7 @@ def main() -> None:
                 "latent_cache_enabled": use_latent_cache,
                 "latent_cache_path": str(cache_dir) if use_latent_cache else None,
                 "validation_scope": (
-                    "smoke_limited"
-                    if val_max_batches > 0
-                    else "full_validation_split"
+                    "smoke_limited" if val_max_batches > 0 else "full_validation_split"
                 ),
                 "checkpoint_selection": {
                     "formula": "weighted_directional_flow_mse + mmd_weight * weighted_directional_latent_mmd",
@@ -1013,7 +954,9 @@ def main() -> None:
         epoch += 1
         for batch in train_loader:
             step += 1
-            batch = {k: v.to(device) if isinstance(v, torch.Tensor) else v for k, v in batch.items()}
+            batch = {
+                k: v.to(device) if isinstance(v, torch.Tensor) else v for k, v in batch.items()
+            }
             with torch.no_grad():
                 z_rna, z_atac = latents_from_batch(batch, ae)
                 z_rna, z_atac = normalize_latents(z_rna, z_atac, stats, device)
@@ -1198,7 +1141,9 @@ def main() -> None:
                             "selection_score": selected_score,
                             "selection_loss": float(selected_validation["selection_loss"]),
                             "selection_latent_mmd": float(
-                                selected_validation["latent_distribution"]["weighted_directional_mmd"]
+                                selected_validation["latent_distribution"][
+                                    "weighted_directional_mmd"
+                                ]
                             ),
                             "best_raw_score": best_raw_score,
                             "best_ema_score": best_ema_score,

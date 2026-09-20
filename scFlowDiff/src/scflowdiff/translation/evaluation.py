@@ -1,13 +1,12 @@
 """Memory-bounded paired metrics for dense full-feature RNA/ATAC outputs."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 import csv
 import json
-import os
 from pathlib import Path
 
-import h5py
 import numpy as np
 from scipy import sparse
 from scipy.stats import pearsonr, spearmanr
@@ -50,9 +49,7 @@ def _symmetric_matrix_sqrt(matrix: np.ndarray, eps: float = 1e-8) -> np.ndarray:
     return (eigenvectors * np.sqrt(eigenvalues)) @ eigenvectors.T
 
 
-def frechet_distance(
-    real: np.ndarray, generated: np.ndarray, eps: float = 1e-6
-) -> float:
+def frechet_distance(real: np.ndarray, generated: np.ndarray, eps: float = 1e-6) -> float:
     real64 = np.asarray(real, dtype=np.float64)
     generated64 = np.asarray(generated, dtype=np.float64)
     if real64.ndim != 2 or generated64.ndim != 2:
@@ -66,9 +63,7 @@ def frechet_distance(
     covariance_real += identity * eps
     covariance_generated += identity * eps
     root_real = _symmetric_matrix_sqrt(covariance_real, eps)
-    covariance_mean = _symmetric_matrix_sqrt(
-        root_real @ covariance_generated @ root_real, eps
-    )
+    covariance_mean = _symmetric_matrix_sqrt(root_real @ covariance_generated @ root_real, eps)
     value = mean_delta @ mean_delta + np.trace(
         covariance_real + covariance_generated - 2.0 * covariance_mean
     )
@@ -94,50 +89,6 @@ class _CanonicalMetricNamespace:
 
 
 CANONICAL_METRICS = _CanonicalMetricNamespace()
-
-
-def summarize_distribution_without_w2_lisi(
-    true_matrix: np.ndarray,
-    generated_matrix: np.ndarray,
-    modality: str,
-    pca_components: int,
-    canonical_metrics,
-) -> dict[str, float]:
-    """Canonical distribution summary excluding W2 and all LISI variants."""
-    if modality == "rna":
-        true_features = canonical_metrics._rna_log1p_cpm(true_matrix)
-        generated_features = canonical_metrics._rna_log1p_cpm(generated_matrix)
-    elif modality == "atac":
-        true_features = true_matrix.astype(np.float32, copy=False)
-        generated_features = generated_matrix.astype(np.float32, copy=False)
-    else:
-        raise ValueError(f"Unknown modality: {modality}")
-
-    true_pca, generated_pca = canonical_metrics._fit_pca_space(
-        true_features, generated_features, pca_components
-    )
-    true_bulk = true_features.mean(axis=0)
-    generated_bulk = generated_features.mean(axis=0)
-    return {
-        "mmd_rbf": canonical_metrics.mmd_rbf_scdiffusion(
-            true_pca, generated_pca
-        ),
-        "frechet_distance": canonical_metrics.frechet_distance(
-            true_pca, generated_pca
-        ),
-        "mmd_rbf_legacy_median_single_kernel": canonical_metrics.mmd_rbf(
-            true_pca, generated_pca
-        ),
-        "bulk_pearson": canonical_metrics.pearson_or_nan(
-            true_bulk, generated_bulk
-        ),
-        "bulk_spearman": canonical_metrics.spearman_or_nan(
-            true_bulk, generated_bulk
-        ),
-        "feature_mse": float(
-            np.mean((true_features - generated_features) ** 2)
-        ),
-    }
 
 
 def _exact_blockwise_multiscale_mmd(
@@ -288,9 +239,7 @@ class FullTestDistributionAccumulator:
         self, canonical_metrics=CANONICAL_METRICS, device: str = "cuda"
     ) -> dict[str, object]:
         if self.rows_seen != self.n_rows:
-            raise RuntimeError(
-                f"Distribution rows incomplete: {self.rows_seen}/{self.n_rows}"
-            )
+            raise RuntimeError(f"Distribution rows incomplete: {self.rows_seen}/{self.n_rows}")
         print(
             f"distribution_pca modality={self.modality} cells={self.n_rows} "
             f"sketch={self.sketch_components} pcs={self.pca_components}",
@@ -324,76 +273,6 @@ class FullTestDistributionAccumulator:
         return result
 
 
-def export_full_test_umap_sketches(
-    output_path: Path,
-    *,
-    source_row_index: np.ndarray,
-    rna_accumulator: FullTestDistributionAccumulator,
-    atac_accumulator: FullTestDistributionAccumulator,
-    model_name: str,
-    checkpoint: str,
-) -> dict[str, object]:
-    """Save sampled full-test sketches for a shared cross-model UMAP."""
-    source_row_index = np.asarray(source_row_index, dtype=np.int64)
-    expected_rows = len(source_row_index)
-    for accumulator in (rna_accumulator, atac_accumulator):
-        if accumulator.rows_seen != expected_rows:
-            raise RuntimeError(
-                f"Incomplete UMAP sketch: {accumulator.rows_seen}/{expected_rows}"
-            )
-    output_path = Path(output_path).resolve()
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = output_path.with_suffix(output_path.suffix + ".tmp")
-    with h5py.File(temporary, "w") as handle:
-        handle.attrs["schema_version"] = "full_test_sampled_countsketch_v1"
-        handle.attrs["model_name"] = model_name
-        handle.attrs["checkpoint"] = str(checkpoint)
-        handle.attrs["n_cells"] = expected_rows
-        handle.attrs["sampling_representation"] = (
-            "RNA negative-binomial sample; ATAC Bernoulli sample"
-        )
-        handle.create_dataset("obs/source_row_index", data=source_row_index)
-        for modality, accumulator in (
-            ("rna", rna_accumulator),
-            ("atac", atac_accumulator),
-        ):
-            group = handle.create_group(modality)
-            group.attrs["n_input_features"] = accumulator.n_features
-            group.attrs["sketch_components"] = accumulator.sketch_components
-            group.attrs["seed"] = accumulator.seed
-            group.attrs["preprocessing"] = (
-                "log1p-CPM before CountSketch" if modality == "rna"
-                else "binary sampled accessibility before CountSketch"
-            )
-            chunks = (min(256, expected_rows), accumulator.sketch_components)
-            group.create_dataset(
-                "real", data=accumulator.true_sketch, chunks=chunks, compression="lzf"
-            )
-            group.create_dataset(
-                "predicted",
-                data=accumulator.generated_sketch,
-                chunks=chunks,
-                compression="lzf",
-            )
-        handle.attrs["contract_json"] = json.dumps(
-            {
-                "cell_sampling_applied": False,
-                "feature_sampling_applied": False,
-                "n_cells": expected_rows,
-                "rna_input_features": rna_accumulator.n_features,
-                "atac_input_features": atac_accumulator.n_features,
-            }
-        )
-    os.replace(temporary, output_path)
-    return {
-        "path": str(output_path),
-        "n_cells": expected_rows,
-        "sketch_components": rna_accumulator.sketch_components,
-        "cell_sampling_applied": False,
-        "feature_sampling_applied": False,
-    }
-
-
 def markdown_table_without_w2_lisi(report: dict[str, object]) -> str:
     """Render the common report without removed W2/LISI fields."""
     rna = report["atac_to_rna"]
@@ -404,20 +283,27 @@ def markdown_table_without_w2_lisi(report: dict[str, object]) -> str:
         ("ATAC -> RNA", "Bulk Pearson", rna["distribution"]["bulk_pearson"]),
         ("ATAC -> RNA", "Gene Mean Pearson", rna["token_metrics"]["gene_mean_pearson"]),
         ("ATAC -> RNA", "Mean Cell PCC", rna["token_metrics"]["mean_cell_pcc"]),
-        ("ATAC -> RNA", "Gene-wise Pearson (mean)", rna["featurewise_metrics"]["gene_wise_pearson"]["mean"]),
+        (
+            "ATAC -> RNA",
+            "Gene-wise Pearson (mean)",
+            rna["featurewise_metrics"]["gene_wise_pearson"]["mean"],
+        ),
         ("ATAC -> RNA", "Cell-type PCC (macro)", rna["cell_type_metrics"]["pcc"]["macro_mean"]),
         ("RNA -> ATAC", "MMD-RBF", atac["distribution"]["mmd_rbf"]),
         ("RNA -> ATAC", "Frechet Distance", atac["distribution"]["frechet_distance"]),
         ("RNA -> ATAC", "Bulk Pearson", atac["distribution"]["bulk_pearson"]),
         ("RNA -> ATAC", "AUC-ROC", atac["prob_metrics"]["auc_roc"]),
         ("RNA -> ATAC", "Accuracy", atac["sample_metrics"]["accuracy"]),
-        ("RNA -> ATAC", "Peak-wise Pearson (mean)", atac["featurewise_metrics"]["peak_wise_pearson"]["mean"]),
+        (
+            "RNA -> ATAC",
+            "Peak-wise Pearson (mean)",
+            atac["featurewise_metrics"]["peak_wise_pearson"]["mean"],
+        ),
         ("RNA -> ATAC", "Cell-type PCC (macro)", atac["cell_type_metrics"]["pcc"]["macro_mean"]),
     ]
     lines = ["| Translation | Metric | Result |", "|---|---|---:|"]
     lines.extend(
-        f"| {direction} | {metric} | {float(value):.4f} |"
-        for direction, metric, value in rows
+        f"| {direction} | {metric} | {float(value):.4f} |" for direction, metric, value in rows
     )
     return "\n".join(lines)
 
@@ -434,9 +320,7 @@ def write_full_feature_report(
     report_path = output / "translation_full_feature_report.json"
     summary_path = output / "translation_full_feature_summary.md"
     report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    summary_path.write_text(
-        markdown_table_without_w2_lisi(report) + "\n", encoding="utf-8"
-    )
+    summary_path.write_text(markdown_table_without_w2_lisi(report) + "\n", encoding="utf-8")
     paths = {"report": str(report_path), "summary": str(summary_path)}
     for name, rows in (detail_rows or {}).items():
         if not rows:
@@ -519,9 +403,7 @@ class StreamingRnaMetrics:
         self.pred_log_square_sum += float(
             np.einsum("ij,ij->", pred_log, pred_log, dtype=np.float64)
         )
-        self.log_cross_sum += float(
-            np.einsum("ij,ij->", true_log, pred_log, dtype=np.float64)
-        )
+        self.log_cross_sum += float(np.einsum("ij,ij->", true_log, pred_log, dtype=np.float64))
         self.true_raw_sum += true_counts.sum(axis=0, dtype=np.float64)
         self.pred_raw_sum += predicted_counts.sum(axis=0, dtype=np.float64)
         self.true_log_feature_sum += true_log.sum(axis=0, dtype=np.float64)
@@ -535,9 +417,7 @@ class StreamingRnaMetrics:
         )
         valid = denominator > 0
         if valid.any():
-            numerator = np.einsum(
-                "ij,ij->i", true_centered, pred_centered, dtype=np.float64
-            )
+            numerator = np.einsum("ij,ij->i", true_centered, pred_centered, dtype=np.float64)
             self.cell_pcc_sum += float(np.sum(numerator[valid] / denominator[valid]))
             self.valid_cell_pcc += int(valid.sum())
         return true_log, pred_log
@@ -545,16 +425,9 @@ class StreamingRnaMetrics:
     def compute(self) -> dict[str, object]:
         if self.n_values == 0:
             raise RuntimeError("No RNA values were accumulated")
-        flat_numerator = (
-            self.log_cross_sum
-            - self.true_log_sum * self.pred_log_sum / self.n_values
-        )
-        true_ss = (
-            self.true_log_square_sum - self.true_log_sum**2 / self.n_values
-        )
-        pred_ss = (
-            self.pred_log_square_sum - self.pred_log_sum**2 / self.n_values
-        )
+        flat_numerator = self.log_cross_sum - self.true_log_sum * self.pred_log_sum / self.n_values
+        true_ss = self.true_log_square_sum - self.true_log_sum**2 / self.n_values
+        pred_ss = self.pred_log_square_sum - self.pred_log_sum**2 / self.n_values
         flat_denominator = np.sqrt(max(true_ss, 0.0) * max(pred_ss, 0.0))
         true_gene_mean = self.true_raw_sum / self.n_rows
         pred_gene_mean = self.pred_raw_sum / self.n_rows
@@ -563,9 +436,7 @@ class StreamingRnaMetrics:
             "eval_shape": [self.n_rows, self.n_features],
             "mse": float(self.squared_error_sum / self.n_values),
             "flat_pearson": (
-                float(flat_numerator / flat_denominator)
-                if flat_denominator > 0
-                else float("nan")
+                float(flat_numerator / flat_denominator) if flat_denominator > 0 else float("nan")
             ),
             "mean_cell_pcc": (
                 float(self.cell_pcc_sum / self.valid_cell_pcc)
@@ -573,14 +444,10 @@ class StreamingRnaMetrics:
                 else float("nan")
             ),
             "gene_mean_pearson": (
-                float(pearsonr(true_gene_mean, pred_gene_mean)[0])
-                if gene_valid
-                else float("nan")
+                float(pearsonr(true_gene_mean, pred_gene_mean)[0]) if gene_valid else float("nan")
             ),
             "gene_mean_spearman": (
-                float(spearmanr(true_gene_mean, pred_gene_mean)[0])
-                if gene_valid
-                else float("nan")
+                float(spearmanr(true_gene_mean, pred_gene_mean)[0]) if gene_valid else float("nan")
             ),
             "calculation": "exact streaming sufficient statistics",
         }
@@ -626,8 +493,7 @@ class StreamingAtacMetrics:
         targets = np.asarray(targets)
         if probabilities.ndim != 2 or probabilities.shape[1] != self.n_features:
             raise ValueError(
-                f"probability shape {probabilities.shape} does not match "
-                f"(*, {self.n_features})"
+                f"probability shape {probabilities.shape} does not match (*, {self.n_features})"
             )
         if targets.shape != probabilities.shape:
             raise ValueError(
@@ -651,12 +517,12 @@ class StreamingAtacMetrics:
             (probabilities * self.histogram_bins).astype(np.int32),
             self.histogram_bins - 1,
         )
-        self.positive_histogram += np.bincount(
-            bins[target], minlength=self.histogram_bins
-        ).astype(np.int64, copy=False)
-        self.negative_histogram += np.bincount(
-            bins[~target], minlength=self.histogram_bins
-        ).astype(np.int64, copy=False)
+        self.positive_histogram += np.bincount(bins[target], minlength=self.histogram_bins).astype(
+            np.int64, copy=False
+        )
+        self.negative_histogram += np.bincount(bins[~target], minlength=self.histogram_bins).astype(
+            np.int64, copy=False
+        )
 
         self.n_rows += int(probabilities.shape[0])
         self.n_values += batch_values
@@ -674,8 +540,7 @@ class StreamingAtacMetrics:
             return float("nan")
         negatives_below = np.cumsum(self.negative_histogram) - self.negative_histogram
         concordant = np.sum(
-            self.positive_histogram
-            * (negatives_below + 0.5 * self.negative_histogram),
+            self.positive_histogram * (negatives_below + 0.5 * self.negative_histogram),
             dtype=np.float64,
         )
         return float(concordant / (positives * negatives))
@@ -716,9 +581,7 @@ class StreamingAtacMetrics:
             "precision": float(precision),
             "recall_sensitivity": float(sensitivity),
             "specificity": float(specificity),
-            "f1": float(
-                2 * precision * sensitivity / max(precision + sensitivity, 1e-12)
-            ),
+            "f1": float(2 * precision * sensitivity / max(precision + sensitivity, 1e-12)),
             "true_open_rate": float(self.positives / self.n_values),
             "pred_open_rate": float(self.predicted_positives / self.n_values),
             "mean_pred_probability": float(self.probability_sum / self.n_values),
@@ -769,15 +632,11 @@ class StreamingFeaturePearson:
         self.n_rows += true_values.shape[0]
         self.true_sum += true_values.sum(axis=0, dtype=np.float64)
         self.pred_sum += predicted_values.sum(axis=0, dtype=np.float64)
-        self.true_square_sum += np.einsum(
-            "ij,ij->j", true_values, true_values, dtype=np.float64
-        )
+        self.true_square_sum += np.einsum("ij,ij->j", true_values, true_values, dtype=np.float64)
         self.pred_square_sum += np.einsum(
             "ij,ij->j", predicted_values, predicted_values, dtype=np.float64
         )
-        self.cross_sum += np.einsum(
-            "ij,ij->j", true_values, predicted_values, dtype=np.float64
-        )
+        self.cross_sum += np.einsum("ij,ij->j", true_values, predicted_values, dtype=np.float64)
 
     def correlations(self) -> np.ndarray:
         if self.n_rows == 0:
@@ -870,9 +729,7 @@ class StreamingCellTypeProfiles:
             self.true_sum[code] += true_values[mask].sum(axis=0, dtype=np.float64)
             self.pred_sum[code] += predicted_values[mask].sum(axis=0, dtype=np.float64)
 
-    def compute(
-        self, min_cells: int = 30
-    ) -> tuple[dict[str, object], list[dict[str, object]]]:
+    def compute(self, min_cells: int = 30) -> tuple[dict[str, object], list[dict[str, object]]]:
         code_to_name = {code: name for name, code in self.cell_type_mapping.items()}
         rows = []
         eligible_scores = []
@@ -923,6 +780,5 @@ __all__ = [
     "StreamingFeaturePearson",
     "StreamingRnaMetrics",
     "markdown_table_without_w2_lisi",
-    "summarize_distribution_without_w2_lisi",
     "write_full_feature_report",
 ]

@@ -1,2 +1,1 @@
 """Frozen-model inference utilities."""
-

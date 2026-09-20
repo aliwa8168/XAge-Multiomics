@@ -1,4 +1,5 @@
 """Fold-fitted donor-global and cell-type-local source-modality context."""
+
 from __future__ import annotations
 
 from typing import Any
@@ -23,9 +24,7 @@ def fit_scaler(values: np.ndarray, variance_floor: float) -> dict[str, np.ndarra
 
 def apply_scaler(values: np.ndarray, state: dict[str, np.ndarray], clip_z: float) -> np.ndarray:
     values = np.asarray(values, dtype=np.float64)
-    result = (values[:, state["keep"]] - state["mean"][state["keep"]]) / state["sd"][
-        state["keep"]
-    ]
+    result = (values[:, state["keep"]] - state["mean"][state["keep"]]) / state["sd"][state["keep"]]
     result = np.clip(result, -clip_z, clip_z)
     if not np.isfinite(result).all():
         raise RuntimeError("Non-finite context values")
@@ -49,14 +48,10 @@ def fit_design_state(
     if source_modality not in {"rna", "atac"}:
         raise ValueError(f"Unsupported source modality: {source_modality!r}")
     feature_order = frame.columns.astype(str).tolist()
-    local_prefix = (
-        f"{cell_type}__" if source_modality == "rna" else f"ATAC__{cell_type}__"
-    )
+    local_prefix = f"{cell_type}__" if source_modality == "rna" else f"ATAC__{cell_type}__"
     local_columns = [x for x in feature_order if x.startswith(local_prefix)]
     if not local_columns:
-        raise ValueError(
-            f"No {source_modality.upper()} columns start with {local_prefix}"
-        )
+        raise ValueError(f"No {source_modality.upper()} columns start with {local_prefix}")
     global_scaler = fit_scaler(frame.to_numpy(float), variance_floor)
     global_scaled = apply_scaler(frame.to_numpy(float), global_scaler, clip_z)
     n_global = min(global_components, len(frame) - 1, global_scaled.shape[1])

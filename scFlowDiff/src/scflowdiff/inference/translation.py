@@ -1,4 +1,5 @@
 """Frozen Stage-1/Stage-2 model loading and latent translation."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -81,9 +82,9 @@ def denormalize_latent(
     stats: dict[str, torch.Tensor],
     modality: Literal["rna", "atac"],
 ) -> torch.Tensor:
-    return latent * stats[f"{modality}_std"].to(latent.device) + stats[
-        f"{modality}_mean"
-    ].to(latent.device)
+    return latent * stats[f"{modality}_std"].to(latent.device) + stats[f"{modality}_mean"].to(
+        latent.device
+    )
 
 
 @torch.no_grad()
@@ -106,7 +107,9 @@ def translate_latent(
         else initial_target.to(source.device)
     )
     if target.shape != source.shape:
-        raise ValueError(f"source and initial_target shapes differ: {source.shape} != {target.shape}")
+        raise ValueError(
+            f"source and initial_target shapes differ: {source.shape} != {target.shape}"
+        )
     t_grid = torch.linspace(0.0, 1.0, steps + 1, device=source.device)
     for index in range(steps):
         time = torch.full((source.shape[0],), t_grid[index], device=source.device)

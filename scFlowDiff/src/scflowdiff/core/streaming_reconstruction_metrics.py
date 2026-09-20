@@ -51,23 +51,15 @@ class StreamingRnaReconstructionMetrics:
         )
         self.true_sum += float(true_log.sum(dtype=np.float64))
         self.pred_sum += float(pred_log.sum(dtype=np.float64))
-        self.true_square_sum += float(
-            np.einsum("ij,ij->", true_log, true_log, dtype=np.float64)
-        )
-        self.pred_square_sum += float(
-            np.einsum("ij,ij->", pred_log, pred_log, dtype=np.float64)
-        )
-        self.cross_sum += float(
-            np.einsum("ij,ij->", true_log, pred_log, dtype=np.float64)
-        )
+        self.true_square_sum += float(np.einsum("ij,ij->", true_log, true_log, dtype=np.float64))
+        self.pred_square_sum += float(np.einsum("ij,ij->", pred_log, pred_log, dtype=np.float64))
+        self.cross_sum += float(np.einsum("ij,ij->", true_log, pred_log, dtype=np.float64))
         self.true_gene_sum += true_counts.sum(axis=0, dtype=np.float64)
         self.pred_gene_sum += pred_counts.sum(axis=0, dtype=np.float64)
 
         true_centered = true_log - true_log.mean(axis=1, keepdims=True)
         pred_centered = pred_log - pred_log.mean(axis=1, keepdims=True)
-        numerator = np.einsum(
-            "ij,ij->i", true_centered, pred_centered, dtype=np.float64
-        )
+        numerator = np.einsum("ij,ij->i", true_centered, pred_centered, dtype=np.float64)
         denominator = np.sqrt(
             np.einsum("ij,ij->i", true_centered, true_centered, dtype=np.float64)
             * np.einsum("ij,ij->i", pred_centered, pred_centered, dtype=np.float64)
@@ -98,14 +90,10 @@ class StreamingRnaReconstructionMetrics:
                 else float("nan")
             ),
             "gene_mean_pearson_on_sampled_tokens": (
-                float(pearsonr(true_mean, pred_mean)[0])
-                if valid_gene_profile
-                else float("nan")
+                float(pearsonr(true_mean, pred_mean)[0]) if valid_gene_profile else float("nan")
             ),
             "gene_mean_spearman_on_sampled_tokens": (
-                float(spearmanr(true_mean, pred_mean)[0])
-                if valid_gene_profile
-                else float("nan")
+                float(spearmanr(true_mean, pred_mean)[0]) if valid_gene_profile else float("nan")
             ),
             "true_zero_rate_sampled_tokens": float(self.zero_values / self.n_values),
             "calculation": "exact streaming sufficient statistics",
@@ -150,12 +138,8 @@ class StreamingAtacReconstructionMetrics:
             (probabilities * self.histogram_bins).astype(np.int32),
             self.histogram_bins - 1,
         )
-        self.positive_histogram += np.bincount(
-            bins[targets], minlength=self.histogram_bins
-        )
-        self.negative_histogram += np.bincount(
-            bins[~targets], minlength=self.histogram_bins
-        )
+        self.positive_histogram += np.bincount(bins[targets], minlength=self.histogram_bins)
+        self.negative_histogram += np.bincount(bins[~targets], minlength=self.histogram_bins)
         self.n_rows += int(probabilities.shape[0])
         self.n_values += int(probabilities.size)
         self.positives += positives
@@ -172,8 +156,7 @@ class StreamingAtacReconstructionMetrics:
         negatives = int(self.negative_histogram.sum())
         negatives_below = np.cumsum(self.negative_histogram) - self.negative_histogram
         concordant = np.sum(
-            self.positive_histogram
-            * (negatives_below + 0.5 * self.negative_histogram),
+            self.positive_histogram * (negatives_below + 0.5 * self.negative_histogram),
             dtype=np.float64,
         )
         return float(concordant / (positives * negatives))
@@ -223,4 +206,3 @@ class StreamingAtacReconstructionMetrics:
             "f1": float(2 * precision * sensitivity / max(precision + sensitivity, 1e-12)),
             "auc_ap_method": f"streaming histogram ({self.histogram_bins} bins)",
         }
-

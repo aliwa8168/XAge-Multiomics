@@ -1,4 +1,5 @@
 """Inference with trained sex- and direction-specific DATP bundles."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -86,12 +87,8 @@ def predict_targeted_modality(
     if stored.name == ATAC_TO_RNA.name:
         if source_context is None:
             raise ValueError("ATAC-to-RNA DATP requires donor-cell-type source_context")
-        return predict_reverse_target(
-            bundle, donors, flow_hidden, source_context, hidden_lookup
-        )
-    output = pd.DataFrame(
-        index=source_features.index, columns=bundle["target_order"], dtype=float
-    )
+        return predict_reverse_target(bundle, donors, flow_hidden, source_context, hidden_lookup)
+    output = pd.DataFrame(index=source_features.index, columns=bundle["target_order"], dtype=float)
     donor_position = {donor: i for i, donor in enumerate(donors)}
     for state in bundle["states"]:
         cell_type_id = int(state["ct_id"])

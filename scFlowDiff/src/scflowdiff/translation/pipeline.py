@@ -1,7 +1,7 @@
 """Orchestration for 30k+30k paired-cell translation training."""
+
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 from typing import Any
@@ -83,14 +83,15 @@ def preflight_translation(
     config = load_translation_config(config_path)
     root = Path(repository_root).resolve()
     data = _resolve(root, str(config["dataset_path"])).resolve()
-    output = _resolve(root, str(config["output_root"])).resolve()
     if not data.is_file():
         raise FileNotFoundError(f"Translation dataset is missing: {data}")
     import h5py
 
     with h5py.File(data, "r") as handle:
         shapes = {
-            modality: tuple(int(value) for value in handle[f"mod/{modality}/X"].attrs.get("shape", ()))
+            modality: tuple(
+                int(value) for value in handle[f"mod/{modality}/X"].attrs.get("shape", ())
+            )
             for modality in ("rna", "atac")
         }
     expected = config["feature_contract"]
@@ -100,23 +101,15 @@ def preflight_translation(
         raise ValueError(f"ATAC feature mismatch: {shapes['atac']} vs {expected['atac_features']}")
     if shapes["rna"][0] != shapes["atac"][0]:
         raise ValueError(f"Paired modality row mismatch: {shapes}")
-    payload = {
-        "status": "PASS",
+    return {
         "dataset": config["dataset"],
         "dataset_path": str(data),
         "shapes": {key: list(value) for key, value in shapes.items()},
-        "seed": 42,
+        "seed": config["seed"],
         "split": config["split"],
-        "stage1_steps": 30000,
-        "stage2_steps": 30000,
-        "formal_training_started": False,
+        "stage1_steps": config["stage1"]["max_steps"],
+        "stage2_steps": config["stage2"]["max_steps"],
     }
-    contract_dir = output / "contracts"
-    contract_dir.mkdir(parents=True, exist_ok=True)
-    (contract_dir / "preflight.json").write_text(
-        json.dumps(payload, indent=2) + "\n", encoding="utf-8"
-    )
-    return payload
 
 
 def run_translation(

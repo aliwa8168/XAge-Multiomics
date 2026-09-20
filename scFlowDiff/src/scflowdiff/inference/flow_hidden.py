@@ -1,4 +1,5 @@
 """Expose direction-specific late Flow-DiT streams for downstream DATP."""
+
 from __future__ import annotations
 
 import torch
@@ -28,9 +29,7 @@ def forward_with_hidden(model, x_rna, x_atac, time, condition=None, mode=None):
             rna_skips.append(h_rna)
             atac_skips.append(h_atac)
         for index, block in enumerate(model.decoder_blocks):
-            h_rna = model.rna_skip_projs[index](
-                torch.cat([h_rna, rna_skips[-index - 1]], dim=-1)
-            )
+            h_rna = model.rna_skip_projs[index](torch.cat([h_rna, rna_skips[-index - 1]], dim=-1))
             h_atac = model.atac_skip_projs[index](
                 torch.cat([h_atac, atac_skips[-index - 1]], dim=-1)
             )
@@ -72,9 +71,7 @@ def integrate_and_extract(
     grid = torch.linspace(0.0, 1.0, steps + 1, device=source.device)
     for index in range(steps):
         time = torch.full((source.shape[0],), grid[index], device=source.device)
-        x_rna, x_atac, velocity_index, _ = _ordered_modalities(
-            source, target, direction
-        )
+        x_rna, x_atac, velocity_index, _ = _ordered_modalities(source, target, direction)
         velocities = model(
             x_rna,
             x_atac,
@@ -90,29 +87,3 @@ def integrate_and_extract(
         model, x_rna, x_atac, final_time, condition=condition, mode=direction
     )[hidden_index]
     return target, hidden
-
-
-@torch.no_grad()
-def verify_forward_equivalence(
-    model,
-    device: str | torch.device = "cpu",
-    direction: str = "rna_to_atac",
-) -> float:
-    """Return the maximum difference from the model's ordinary forward path."""
-    device = torch.device(device)
-    generator = torch.Generator(device=device).manual_seed(42001)
-    shape = (2, model.seq_len, model.input_proj_rna.in_features)
-    rna = torch.randn(shape, generator=generator, device=device)
-    atac = torch.randn(shape, generator=generator, device=device)
-    time = torch.tensor([0.25, 0.75], device=device)
-    n_types = model.class_embeddings["cell_type"].num_embeddings - int(
-        model.cfg_dropout_prob > 0
-    )
-    condition = {"cell_type": torch.tensor([0, min(1, n_types - 1)], device=device)}
-    expected = model(
-        rna, atac, time, condition=condition, force_drop_ids=False, mode=direction
-    )
-    observed = forward_with_hidden(
-        model, rna, atac, time, condition=condition, mode=direction
-    )[:2]
-    return max(float((a - b).abs().max()) for a, b in zip(expected, observed))

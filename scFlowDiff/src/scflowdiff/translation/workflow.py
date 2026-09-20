@@ -1,4 +1,5 @@
 """Full-test bidirectional translation evaluation for a completed run."""
+
 from __future__ import annotations
 
 import json
@@ -126,20 +127,27 @@ def evaluate_translation(config: dict[str, Any], *, repository_root: str | Path)
     atac_celltypes = StreamingCellTypeProfiles(datamodule.n_peaks, datamodule.cell_type_mapping)
     projection = config["evaluation"]["distribution_projection"]
     rna_distribution = FullTestDistributionAccumulator(
-        n_cells, datamodule.n_genes, "rna",
+        n_cells,
+        datamodule.n_genes,
+        "rna",
         pca_components=int(projection["pca_components"]),
         sketch_components=int(projection["sketch_components"]),
         seed=int(projection["seed"]),
     )
     atac_distribution = FullTestDistributionAccumulator(
-        n_cells, datamodule.n_peaks, "atac",
+        n_cells,
+        datamodule.n_peaks,
+        "atac",
         pca_components=int(projection["pca_components"]),
         sketch_components=int(projection["sketch_components"]),
         seed=int(projection["seed"]),
     )
 
     for batch in datamodule.test_dataloader():
-        batch = {key: value.to(device) if isinstance(value, torch.Tensor) else value for key, value in batch.items()}
+        batch = {
+            key: value.to(device) if isinstance(value, torch.Tensor) else value
+            for key, value in batch.items()
+        }
         with torch.no_grad():
             z_rna, z_atac = encode_latents(ae, batch)
             rna_source = normalize_latent(z_rna, stats, "rna")
@@ -147,11 +155,13 @@ def evaluate_translation(config: dict[str, Any], *, repository_root: str | Path)
             condition = {"cell_type": batch[ModelEnum.CELL_TYPE.value].long()}
             z_atac_pred = denormalize_latent(
                 translate_latent(flow, rna_source, "rna_to_atac", steps=50, condition=condition),
-                stats, "atac",
+                stats,
+                "atac",
             )
             z_rna_pred = denormalize_latent(
                 translate_latent(flow, atac_source, "atac_to_rna", steps=50, condition=condition),
-                stats, "rna",
+                stats,
+                "rna",
             )
             atac_prob = ae.ae_model.decode_atac(
                 z_atac_pred, batch[ModelEnum.ATAC_PEAKS.value], z_rna_source=z_rna
@@ -228,7 +238,8 @@ def evaluate_translation(config: dict[str, Any], *, repository_root: str | Path)
         },
     }
     paths = write_full_feature_report(
-        output / "evaluation", report,
+        output / "evaluation",
+        report,
         {
             "atac_to_rna_gene_wise_pearson": gene_rows,
             "atac_to_rna_cell_type_pcc": rna_ct_rows,
@@ -236,7 +247,4 @@ def evaluate_translation(config: dict[str, Any], *, repository_root: str | Path)
             "rna_to_atac_cell_type_pcc": atac_ct_rows,
         },
     )
-    complete = output / "evaluation" / "COMPLETE.json"
-    complete.write_text(json.dumps({"status": "PASS", "artifacts": paths}, indent=2) + "\n")
-    paths["complete"] = str(complete)
     return paths

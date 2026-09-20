@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import math
 import os
 import time
 from pathlib import Path
@@ -24,6 +23,7 @@ from scflowdiff.core.stochastic_layers import (
     NegativeBinomialTransformerLayer,
 )
 from scflowdiff.core.ae import MultimodalTransformerAE
+
 
 def env_int(name: str, default: int) -> int:
     return int(os.environ.get(name, str(default)))
@@ -60,13 +60,24 @@ def env_sample_features(name: str, default: str) -> str:
 
 def env_agg_func(name: str, default: str) -> str:
     value = os.environ.get(name, default).strip().lower()
-    allowed = {"log1p", "anscombe", "sqrt", "proj", "projlog1p", "projconcat", "softbin", "log1pzero"}
+    allowed = {
+        "log1p",
+        "anscombe",
+        "sqrt",
+        "proj",
+        "projlog1p",
+        "projconcat",
+        "softbin",
+        "log1pzero",
+    }
     if value not in allowed:
         raise ValueError(f"{name} must be one of {sorted(allowed)}, got {value!r}")
     return value
 
 
-def make_encoder(n_embed: int, n_latent: int, n_inducing: int, n_layer: int, n_head: int) -> Encoder:
+def make_encoder(
+    n_embed: int, n_latent: int, n_inducing: int, n_layer: int, n_head: int
+) -> Encoder:
     return Encoder(
         n_layer=n_layer,
         n_inducing_points=n_inducing,
@@ -83,7 +94,9 @@ def make_encoder(n_embed: int, n_latent: int, n_inducing: int, n_layer: int, n_h
     )
 
 
-def make_decoder(n_tokens: int, n_embed: int, n_latent: int, n_inducing: int, n_layer: int, n_head: int) -> Decoder:
+def make_decoder(
+    n_tokens: int, n_embed: int, n_latent: int, n_inducing: int, n_layer: int, n_head: int
+) -> Decoder:
     return Decoder(
         n_genes=n_tokens,
         n_embed=n_embed,
@@ -145,12 +158,15 @@ def build_model(n_genes: int, n_peaks: int) -> MultimodalAE:
         n_head=n_head,
         layernorm_eps=1e-6,
     )
-    optimizer_factory = lambda params: torch.optim.AdamW(
-        params,
-        lr=env_float("MMAE_LR", 2e-4),
-        weight_decay=env_float("MMAE_WEIGHT_DECAY", 1e-4),
-        betas=(0.9, 0.95),
-    )
+
+    def optimizer_factory(params):
+        return torch.optim.AdamW(
+            params,
+            lr=env_float("MMAE_LR", 2e-4),
+            weight_decay=env_float("MMAE_WEIGHT_DECAY", 1e-4),
+            betas=(0.9, 0.95),
+        )
+
     return MultimodalAE(ae_model=ae, ae_optimizer=optimizer_factory)
 
 
@@ -164,32 +180,6 @@ def spearman_or_nan(x: np.ndarray, y: np.ndarray) -> float:
     if x.size == 0 or np.std(x) == 0 or np.std(y) == 0:
         return float("nan")
     return float(spearmanr(x, y)[0])
-
-
-def binary_auc(probs: np.ndarray, target: np.ndarray) -> float:
-    probs = probs.reshape(-1).astype(np.float64)
-    target = (target.reshape(-1) > 0.5).astype(np.int64)
-    positives = target.sum()
-    negatives = len(target) - positives
-    if positives == 0 or negatives == 0:
-        return float("nan")
-    order = np.argsort(probs, kind="mergesort")
-    ranks = np.empty_like(probs, dtype=np.float64)
-    ranks[order] = np.arange(1, len(probs) + 1, dtype=np.float64)
-    rank_sum_pos = ranks[target == 1].sum()
-    return float((rank_sum_pos - positives * (positives + 1) / 2) / (positives * negatives))
-
-
-def average_precision(probs: np.ndarray, target: np.ndarray) -> float:
-    probs = probs.reshape(-1)
-    target = (target.reshape(-1) > 0.5).astype(np.int64)
-    positives = target.sum()
-    if positives == 0:
-        return float("nan")
-    order = np.argsort(-probs, kind="mergesort")
-    sorted_target = target[order]
-    precision_at_k = np.cumsum(sorted_target) / (np.arange(len(sorted_target)) + 1)
-    return float((precision_at_k * sorted_target).sum() / positives)
 
 
 def forward_and_loss(
@@ -337,11 +327,15 @@ def main() -> None:
     atac_sample_features = env_sample_features("MMAE_ATAC_SAMPLE_FEATURES", "none")
     rna_encoder_sample_features = os.environ.get("MMAE_RNA_ENCODER_SAMPLE_FEATURES")
     rna_encoder_sample_features = (
-        None if rna_encoder_sample_features is None else env_sample_features("MMAE_RNA_ENCODER_SAMPLE_FEATURES", "top")
+        None
+        if rna_encoder_sample_features is None
+        else env_sample_features("MMAE_RNA_ENCODER_SAMPLE_FEATURES", "top")
     )
     atac_encoder_sample_features = os.environ.get("MMAE_ATAC_ENCODER_SAMPLE_FEATURES")
     atac_encoder_sample_features = (
-        None if atac_encoder_sample_features is None else env_sample_features("MMAE_ATAC_ENCODER_SAMPLE_FEATURES", "top")
+        None
+        if atac_encoder_sample_features is None
+        else env_sample_features("MMAE_ATAC_ENCODER_SAMPLE_FEATURES", "top")
     )
 
     datamodule = MultimodalMuDataModule(
@@ -368,9 +362,7 @@ def main() -> None:
         donor_key=os.environ.get("SCFLOW_DONOR_KEY", "sample_id"),
         donor_split_column=os.environ.get("SCFLOW_DONOR_SPLIT_COLUMN"),
         donor_train_label=os.environ.get("SCFLOW_DONOR_TRAIN_LABEL", "train"),
-        donor_validation_label=os.environ.get(
-            "SCFLOW_DONOR_VALIDATION_LABEL", "validation"
-        ),
+        donor_validation_label=os.environ.get("SCFLOW_DONOR_VALIDATION_LABEL", "validation"),
         donor_test_label=os.environ.get("SCFLOW_DONOR_TEST_LABEL", "sealed_test"),
         outer_train_label=os.environ.get("SCFLOW_OUTER_TRAIN_LABEL", "train"),
         inner_val_fraction=env_float("SCFLOW_INNER_VAL_FRACTION", 0.1),
@@ -400,11 +392,13 @@ def main() -> None:
     best_val_loss = float("inf")
     if os.environ.get("MMAE_RESUME", "0") == "1" and ckpt_path.exists():
         checkpoint = torch.load(ckpt_path, map_location="cpu", weights_only=False)
-        if (checkpoint.get("config") or {}).get("decoder_latent_contract") != "joint_attention_then_modality_split_v1":
-            raise RuntimeError("Refusing to resume a Stage-1 checkpoint from the pre-split decoder contract")
-        state_dict, legacy_keys_remapped = normalize_stage1_state_dict(
-            checkpoint["state_dict"]
-        )
+        if (checkpoint.get("config") or {}).get(
+            "decoder_latent_contract"
+        ) != "joint_attention_then_modality_split_v1":
+            raise RuntimeError(
+                "Refusing to resume a Stage-1 checkpoint from the pre-split decoder contract"
+            )
+        state_dict, legacy_keys_remapped = normalize_stage1_state_dict(checkpoint["state_dict"])
         model.load_state_dict(state_dict, strict=True)
         if "optimizer_state_dict" in checkpoint:
             optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
@@ -485,7 +479,9 @@ def main() -> None:
         epoch += 1
         for batch in train_loader:
             step += 1
-            batch = {k: v.to(device) if isinstance(v, torch.Tensor) else v for k, v in batch.items()}
+            batch = {
+                k: v.to(device) if isinstance(v, torch.Tensor) else v for k, v in batch.items()
+            }
             optimizer.zero_grad(set_to_none=True)
             _, loss_output = forward_and_loss(model, batch, precision)
             loss = loss_output["llh"]
@@ -571,9 +567,7 @@ def main() -> None:
         raise RuntimeError("Stage-1 best checkpoint was not created")
     best_checkpoint = torch.load(best_ckpt_path, map_location="cpu", weights_only=False)
     model.load_state_dict(best_checkpoint["state_dict"], strict=True)
-    final_metrics = evaluate(
-        model, val_loader, device, precision, max_batches=final_eval_batches
-    )
+    final_metrics = evaluate(model, val_loader, device, precision, max_batches=final_eval_batches)
     result = {
         "checkpoint": str(best_ckpt_path),
         "last_checkpoint": str(ckpt_path),

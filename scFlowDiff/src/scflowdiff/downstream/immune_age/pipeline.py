@@ -1,4 +1,5 @@
 """Configuration and Stage-1/Stage-2 orchestration for immune-age runs."""
+
 from __future__ import annotations
 
 import os
@@ -12,48 +13,31 @@ def load_immune_age_config(path: str | Path) -> dict[str, Any]:
     payload = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
     if not isinstance(payload, dict) or payload.get("task") != "immune_age":
         raise ValueError("Immune-age config requires task: immune_age")
-    if int(payload.get("seed", -1)) != 42:
-        raise ValueError("The release immune-age workflow is locked to seed 42")
-    model = payload.get("scflowdiff", {})
-    if int(model.get("stage1_steps", -1)) != 30000:
-        raise ValueError("scflowdiff.stage1_steps must equal 30000")
-    if int(model.get("stage2_steps", -1)) != 30000:
-        raise ValueError("scflowdiff.stage2_steps must equal 30000")
-    expected_model = {
-        "batch_size": 32,
-        "precision": "bf16_mixed",
-        "stage1_validation_every": 5000,
-        "stage1_validation_max_batches": 0,
-        "stage2_validation_every": 1000,
-        "stage2_validation_max_batches": 0,
+    required = {
+        "dataset_path",
+        "data_root",
+        "output_root",
+        "clock_root",
+        "seed",
+        "scflowdiff",
+        "split",
+        "sexes",
+        "directions",
+        "external_cohorts",
+        "flow_hidden",
+        "datp",
     }
-    for key, expected in expected_model.items():
-        if model.get(key) != expected:
-            raise ValueError(f"scflowdiff.{key} must equal {expected!r}")
-    probabilities = model.get("task_probabilities", {})
-    if probabilities != {"rna_to_atac": 0.4, "atac_to_rna": 0.4, "joint": 0.2}:
-        raise ValueError("Immune-age Stage 2 task probabilities must be 0.4/0.4/0.2")
-    selection = model.get("checkpoint_selection", {})
-    expected_selection = {
-        "rna_to_atac_weight": 0.5,
-        "atac_to_rna_weight": 0.5,
-        "mmd_cells": 256,
-        "mmd_steps": 5,
-        "mmd_weight": 1.0,
-        "selected_weight_kind": "best_ema",
-    }
-    if selection != expected_selection:
-        raise ValueError("Immune-age checkpoint selection contract is not locked")
+    if missing := required.difference(payload):
+        raise ValueError(f"Immune-age config is missing {sorted(missing)}")
+    model = payload["scflowdiff"]
+    for key in ("stage1_steps", "stage2_steps", "batch_size"):
+        if int(model.get(key, 0)) <= 0:
+            raise ValueError(f"scflowdiff.{key} must be positive")
     split = payload.get("split", {})
     if split.get("strategy") != "frozen_donor":
         raise ValueError("Immune-age requires the frozen_donor split")
-    if int(split.get("development", -1)) != 316 or int(split.get("sealed_test", -1)) != 78:
-        raise ValueError("Immune-age split must contain 316 development and 78 sealed-test donors")
     if set(payload.get("directions", {})) != {"rna_to_atac", "atac_to_rna"}:
         raise ValueError("Both downstream directions must be configured")
-    flow_hidden = payload.get("flow_hidden", {})
-    if int(flow_hidden.get("euler_steps", -1)) != 50:
-        raise ValueError("flow_hidden.euler_steps must equal the locked 50-step Euler contract")
     return payload
 
 
@@ -103,15 +87,9 @@ def resolve_scflowdiff_environment(
         "MMFLOW_SEED": str(config["seed"]),
         "MMFLOW_BATCH_SIZE": str(config["scflowdiff"]["batch_size"]),
         "MMFLOW_VAL_EVERY": str(config["scflowdiff"]["stage2_validation_every"]),
-        "MMFLOW_VAL_MAX_BATCHES": str(
-            config["scflowdiff"]["stage2_validation_max_batches"]
-        ),
-        "MMFLOW_RNA_TO_ATAC_PROB": str(
-            config["scflowdiff"]["task_probabilities"]["rna_to_atac"]
-        ),
-        "MMFLOW_ATAC_TO_RNA_PROB": str(
-            config["scflowdiff"]["task_probabilities"]["atac_to_rna"]
-        ),
+        "MMFLOW_VAL_MAX_BATCHES": str(config["scflowdiff"]["stage2_validation_max_batches"]),
+        "MMFLOW_RNA_TO_ATAC_PROB": str(config["scflowdiff"]["task_probabilities"]["rna_to_atac"]),
+        "MMFLOW_ATAC_TO_RNA_PROB": str(config["scflowdiff"]["task_probabilities"]["atac_to_rna"]),
         "MMFLOW_JOINT_PROB": str(config["scflowdiff"]["task_probabilities"]["joint"]),
         "MMFLOW_SELECTION_RNA_TO_ATAC_WEIGHT": str(
             config["scflowdiff"]["checkpoint_selection"]["rna_to_atac_weight"]

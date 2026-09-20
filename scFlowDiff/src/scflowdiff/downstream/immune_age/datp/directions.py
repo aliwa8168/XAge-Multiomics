@@ -1,4 +1,5 @@
 """Direction contracts for donor-aware targeted projection (DATP)."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -48,4 +49,3 @@ def get_direction(value: str | DirectionSpec) -> DirectionSpec:
         raise ValueError(
             f"Unknown DATP direction {value!r}; expected {sorted(DIRECTIONS)}"
         ) from error
-

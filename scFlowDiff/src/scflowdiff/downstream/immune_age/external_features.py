@@ -1,4 +1,5 @@
 """Source-only candidate construction and Flow-hidden extraction."""
+
 from __future__ import annotations
 
 import json
@@ -13,7 +14,7 @@ import scipy.sparse as sp
 import torch
 
 from .pipeline import _resolve
-from .workflow import _sha256, output_root
+from .workflow import output_root
 
 
 def _decode(values) -> np.ndarray:
@@ -36,9 +37,7 @@ def _feature_names(group: h5py.Group) -> list[str]:
     return _decode(group[f"var/{key}"][:]).astype(str).tolist()
 
 
-def _selected_rows(
-    group: h5py.Group, rows: np.ndarray, columns: np.ndarray
-) -> sp.csr_matrix:
+def _selected_rows(group: h5py.Group, rows: np.ndarray, columns: np.ndarray) -> sp.csr_matrix:
     """Read selected CSR rows/columns without loading the complete H5AD matrix."""
     rows = np.asarray(rows, dtype=np.int64)
     columns = np.asarray(columns, dtype=np.int64)
@@ -52,13 +51,11 @@ def _selected_rows(
     blocks = []
     for left, right in pairwise(boundaries):
         first, last = int(sorted_rows[left]), int(sorted_rows[right - 1])
-        pointers = np.asarray(x["indptr"][first:last + 2], dtype=np.int64)
+        pointers = np.asarray(x["indptr"][first : last + 2], dtype=np.int64)
         lower, upper = int(pointers[0]), int(pointers[-1])
         values = np.asarray(x["data"][lower:upper], dtype=np.float32)
         indices = np.asarray(x["indices"][lower:upper], dtype=np.int64)
-        block = sp.csr_matrix(
-            (values, indices, pointers - lower), shape=(last - first + 1, width)
-        )
+        block = sp.csr_matrix((values, indices, pointers - lower), shape=(last - first + 1, width))
         blocks.append(block[:, columns])
     matrix = sp.vstack(blocks, format="csr")
     inverse = np.empty_like(order)
@@ -122,9 +119,7 @@ def build_external_source_candidates(
         config, root, cohort=cohort, modality=modality
     )
     data_root = _resolve(root, config["data_root"]) / sex
-    reference = pd.read_parquet(
-        data_root / f"candidates/{modality}_candidates_development.parquet"
-    )
+    reference = pd.read_parquet(data_root / f"candidates/{modality}_candidates_development.parquet")
     columns = reference.columns.astype(str).tolist()
     candidate_cell_types = _candidate_cell_types(columns, modality)
     with h5py.File(path, "r") as handle:
@@ -133,9 +128,7 @@ def build_external_source_candidates(
         cell_types = _canon_cell_type(_column(group["obs"], cell_type_key))
         sexes = _canon_sex(_column(group["obs"], sex_key))
         features = _feature_names(group)
-        keep = np.flatnonzero(
-            (sexes == sex) & np.isin(cell_types, list(candidate_cell_types))
-        )
+        keep = np.flatnonzero((sexes == sex) & np.isin(cell_types, list(candidate_cell_types)))
         donor_order = pd.unique(donors[keep]).astype(str).tolist()
         result = pd.DataFrame(
             np.nan, index=pd.Index(donor_order, name="sample_id"), columns=columns
@@ -147,17 +140,17 @@ def build_external_source_candidates(
         ).groupby(level=[0, 1], sort=False)
         for (donor, cell_type), rows in grouped:
             row_index = rows.to_numpy(dtype=np.int64)
-            if cohort is not None and modality == "rna" and len(row_index) < int(
-                config["flow_hidden"]["min_cells_per_donor_cell_type"]
+            if (
+                cohort is not None
+                and modality == "rna"
+                and len(row_index) < int(config["flow_hidden"]["min_cells_per_donor_cell_type"])
             ):
                 continue
             present.add((str(donor), str(cell_type)))
             prefix = f"{cell_type}__" if modality == "rna" else f"ATAC__{cell_type}__"
             selected_columns = [name for name in columns if name.startswith(prefix)]
-            physical = [name[len(prefix):] for name in selected_columns]
-            physical_index = np.asarray(
-                [feature_lookup[name] for name in physical], dtype=np.int64
-            )
+            physical = [name[len(prefix) :] for name in selected_columns]
+            physical_index = np.asarray([feature_lookup[name] for name in physical], dtype=np.int64)
             group_matrix = _selected_rows(group, row_index, physical_index)
             sums = np.asarray(group_matrix.sum(axis=0)).ravel().astype(float)
             if modality == "rna":
@@ -170,42 +163,41 @@ def build_external_source_candidates(
             result.loc[str(donor), selected_columns] = values
     missing_prefix = "Missing__" if modality == "rna" else "Missing__ATAC__"
     for name in [x for x in columns if x.startswith(missing_prefix)]:
-        cell_type = name[len(missing_prefix):]
+        cell_type = name[len(missing_prefix) :]
         result[name] = [0.0 if (donor, cell_type) in present else 1.0 for donor in donor_order]
     continuous = [name for name in columns if not name.startswith("Missing__")]
     if modality == "rna":
-        transform_path = _resolve(
-            root, config["external_cohorts"][cohort]["transform_contract"]
-        )
+        transform_path = _resolve(root, config["external_cohorts"][cohort]["transform_contract"])
         transform = pd.read_csv(transform_path).set_index("feature").reindex(continuous)
         if transform.isna().any().any() or transform.index.tolist() != continuous:
             raise RuntimeError("External RNA transform does not match candidate feature order")
         if sex == "female":
-            result[continuous] = result[continuous].subtract(
-                transform["female_effect"], axis=1
-            )
-        result[continuous] = result[continuous].fillna(
-            transform["missing_imputation"]
-        )
+            result[continuous] = result[continuous].subtract(transform["female_effect"], axis=1)
+        result[continuous] = result[continuous].fillna(transform["missing_imputation"])
     else:
         development_medians = reference[continuous].median(axis=0).fillna(0.0)
         result[continuous] = result[continuous].fillna(development_medians)
     destination = (
-        output_root(config, root) / direction / sex / "external" / cohort
+        output_root(config, root)
+        / direction
+        / sex
+        / "external"
+        / cohort
         / f"real_{modality}_candidates.parquet"
     )
     destination.parent.mkdir(parents=True, exist_ok=True)
     result.to_parquet(destination)
-    audit = {"status": "PASS", "cohort": cohort, "sex": sex, "modality": modality,
-             "donors": len(result), "features": result.shape[1], "age_reads": 0,
-             "target_modality_reads": 0}
-    destination.with_suffix(".json").write_text(json.dumps(audit, indent=2) + "\n")
     return destination
 
 
 def extract_flow_hidden(
-    config: dict[str, Any], root: Path, *, sex: str, direction: str,
-    cohort: str | None, paired_split: str = "development",
+    config: dict[str, Any],
+    root: Path,
+    *,
+    sex: str,
+    direction: str,
+    cohort: str | None,
+    paired_split: str = "development",
 ) -> Path:
     """Extract donor-cell-type target-stream hidden features from source modality only."""
     from scflowdiff.inference.flow_hidden import integrate_and_extract
@@ -214,6 +206,7 @@ def extract_flow_hidden(
         load_stage1,
         load_stage2,
     )
+
     modality = config["directions"][direction]["source_modality"]
     if paired_split not in {"development", "sealed_test"}:
         raise ValueError("paired_split must be development or sealed_test")
@@ -236,9 +229,7 @@ def extract_flow_hidden(
             )
             if paired_split == "development":
                 paired_donors = set(
-                    split.loc[
-                        ~split["benchmark_split"].eq("sealed_test"), "sample_id"
-                    ]
+                    split.loc[~split["benchmark_split"].eq("sealed_test"), "sample_id"]
                 )
             else:
                 paired_donors = set(
@@ -256,22 +247,20 @@ def extract_flow_hidden(
         ).groupby(level=[0, 1], sort=False)
         for _, rows in grouped:
             row_values = rows.to_numpy(dtype=np.int64)
-            if cohort is not None and modality == "rna" and len(row_values) < int(
-                config["flow_hidden"]["min_cells_per_donor_cell_type"]
+            if (
+                cohort is not None
+                and modality == "rna"
+                and len(row_values) < int(config["flow_hidden"]["min_cells_per_donor_cell_type"])
             ):
                 continue
             selected.extend(row_values[:max_cells].tolist())
         selected = sorted(selected)
-        feature_indices = np.asarray(
-            contract[f"{modality}_feature_indices"], dtype=np.int64
-        )
+        feature_indices = np.asarray(contract[f"{modality}_feature_indices"], dtype=np.int64)
         source = _selected_rows(group, np.asarray(selected), feature_indices)
     selected_donors, selected_cell_types = donors[selected], cell_types[selected]
 
     output_backbone = output_root(config, root) / "shared/scflowdiff" / sex
-    pretrained_backbone = (
-        root / "pretrained/downstream/immune_age/seed42/scflowdiff" / sex
-    )
+    pretrained_backbone = root / "pretrained/downstream/immune_age/seed42/scflowdiff" / sex
     required = (
         Path("stage1/best.ckpt"),
         Path("stage2/best_ema.ckpt"),
@@ -284,8 +273,10 @@ def extract_flow_hidden(
     )
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     ae = load_stage1(
-        backbone / "stage1/best.ckpt", len(contract["rna_feature_names"]),
-        len(contract["atac_feature_names"]), device
+        backbone / "stage1/best.ckpt",
+        len(contract["rna_feature_names"]),
+        len(contract["atac_feature_names"]),
+        device,
     )
     stats = load_latent_stats(backbone / "stage2/latent_stats.pt")
     flow = load_stage2(backbone / "stage2/best_ema.ckpt", stats, device)
@@ -294,7 +285,7 @@ def extract_flow_hidden(
     batch_size = int(config["flow_hidden"]["batch_size"])
     hidden_batches = []
     for start in range(0, len(selected), batch_size):
-        block = source[start:start + batch_size]
+        block = source[start : start + batch_size]
         size = block.shape[0]
         if modality == "rna":
             values = torch.as_tensor(block.toarray(), dtype=torch.float32, device=device)
@@ -312,10 +303,11 @@ def extract_flow_hidden(
                 )
                 chosen = (
                     row_rng.choice(nonzero, size=16, replace=False)
-                    if len(nonzero) > 16 else nonzero
+                    if len(nonzero) > 16
+                    else nonzero
                 )
-                token_array[row, :len(chosen)] = chosen + 1
-                value_array[row, :len(chosen)] = 1.0
+                token_array[row, : len(chosen)] = chosen + 1
+                value_array[row, : len(chosen)] = 1.0
             tokens = torch.as_tensor(token_array, device=device)
             values = torch.as_tensor(value_array, device=device)
             latent = ae.ae_model.atac_encoder(
@@ -325,11 +317,15 @@ def extract_flow_hidden(
         normalized = (latent - mean) / sd
         initial = torch.randn(normalized.shape, generator=generator, device=device)
         labels = torch.as_tensor(
-            [ct_to_id[x] for x in selected_cell_types[start:start + size]], device=device
+            [ct_to_id[x] for x in selected_cell_types[start : start + size]], device=device
         )
         _, hidden = integrate_and_extract(
-            flow, normalized, initial, direction=direction,
-            steps=int(config["flow_hidden"]["euler_steps"]), condition={"cell_type": labels}
+            flow,
+            normalized,
+            initial,
+            direction=direction,
+            steps=int(config["flow_hidden"]["euler_steps"]),
+            condition={"cell_type": labels},
         )
         hidden_batches.append(hidden.mean(dim=1).float().cpu().numpy())
     cell_hidden = np.concatenate(hidden_batches)
@@ -343,9 +339,7 @@ def extract_flow_hidden(
         if modality == "atac":
             binary_context = source[index].copy()
             binary_context.data = np.ones_like(binary_context.data, dtype=np.float32)
-            source_context.append(
-                np.asarray(binary_context.mean(axis=0), dtype=np.float32).ravel()
-            )
+            source_context.append(np.asarray(binary_context.mean(axis=0), dtype=np.float32).ravel())
     if cohort is not None:
         relative = f"external/{cohort}/flow_hidden.npz"
     elif paired_split == "sealed_test":
@@ -363,27 +357,4 @@ def extract_flow_hidden(
     if modality == "atac":
         payload["source_context"] = np.asarray(source_context, dtype=np.float32)
     np.savez_compressed(destination, **payload)
-    manifest = {
-        "status": "PASS",
-        "cohort": cohort or ("cima78" if paired_split == "sealed_test" else "cima316"),
-        "split": "external" if cohort is not None else paired_split,
-        "direction": direction,
-        "sex": sex,
-        "source_modality": modality,
-        "integration_method": "explicit_euler",
-        "euler_steps": int(config["flow_hidden"]["euler_steps"]),
-        "min_cells_per_donor_cell_type": int(
-            config["flow_hidden"]["min_cells_per_donor_cell_type"]
-        ),
-        "max_cells_per_donor_cell_type": max_cells,
-        "donors": len(set(payload["sample_id"].astype(str))),
-        "donor_cell_type_groups": len(payload["sample_id"]),
-        "selected_source_cells": len(selected),
-        "target_modality_reads": 0,
-        "age_reads": 0,
-        "sha256": _sha256(destination),
-    }
-    destination.with_suffix(".json").write_text(
-        json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
-    )
     return destination

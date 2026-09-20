@@ -33,7 +33,8 @@ def main() -> None:
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--repository-root", type=Path, default=Path.cwd())
     parser.add_argument(
-        "--stage", required=True,
+        "--stage",
+        required=True,
         choices=(
             "preflight",
             "backbone",
@@ -54,7 +55,8 @@ def main() -> None:
         "--direction", choices=("rna_to_atac", "atac_to_rna", "both"), default="both"
     )
     parser.add_argument(
-        "--parallel", action="store_true",
+        "--parallel",
+        action="store_true",
         help="Parallelize sex-specific backbones and independent DATP/prediction/evaluation jobs",
     )
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
@@ -62,9 +64,7 @@ def main() -> None:
     root = args.repository_root.resolve()
     config = load_immune_age_config(args.config)
     sexes = ("female", "male") if args.sex == "both" else (args.sex,)
-    directions = (
-        ("rna_to_atac", "atac_to_rna") if args.direction == "both" else (args.direction,)
-    )
+    directions = ("rna_to_atac", "atac_to_rna") if args.direction == "both" else (args.direction,)
     if args.stage == "all":
         stages = FULL_PIPELINE_STAGES
     elif args.stage == "downstream":
@@ -85,13 +85,28 @@ def main() -> None:
             log_path = log_dir / f"backbone_{sex}.log"
             handle = log_path.open("a", encoding="utf-8")
             command = [
-                sys.executable, "-m", "scflowdiff.cli.run_immune_age_pipeline",
-                "--repository-root", str(root), "--config", str(args.config.resolve()),
-                "--stage", "backbone", "--sex", sex, "--direction", "both", "--worker",
+                sys.executable,
+                "-m",
+                "scflowdiff.cli.run_immune_age_pipeline",
+                "--repository-root",
+                str(root),
+                "--config",
+                str(args.config.resolve()),
+                "--stage",
+                "backbone",
+                "--sex",
+                sex,
+                "--direction",
+                "both",
+                "--worker",
             ]
             process = subprocess.Popen(
-                command, cwd=root, env=os.environ.copy(), stdout=handle,
-                stderr=subprocess.STDOUT, start_new_session=True,
+                command,
+                cwd=root,
+                env=os.environ.copy(),
+                stdout=handle,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
             )
             workers.append((sex, process, handle, log_path))
         failures = []
@@ -100,13 +115,15 @@ def main() -> None:
             return_code = process.wait()
             handle.close()
             worker_results[sex] = {
-                "pid": process.pid, "return_code": return_code, "log": str(log_path)
+                "pid": process.pid,
+                "return_code": return_code,
+                "log": str(log_path),
             }
             if return_code != 0:
                 failures.append(f"{sex}={return_code}")
         if failures:
             raise RuntimeError(f"Parallel backbone worker failure: {', '.join(failures)}")
-        return {"status": "PASS", "workers": worker_results}
+        return {"workers": worker_results}
 
     def parallel_map(function, jobs):
         with ThreadPoolExecutor(max_workers=len(jobs)) as executor:
@@ -122,26 +139,37 @@ def main() -> None:
             else:
                 for sex in sexes:
                     run_scflowdiff(args.config, repository_root=root, sex=sex, stage="both")
-                results[stage] = {"status": "PASS", "sexes": list(sexes)}
+                results[stage] = {"sexes": list(sexes)}
         elif stage == "features":
             paths = []
             for direction in directions:
                 cohort = config["directions"][direction]["external_cohort"]
                 for sex in sexes:
-                    paths.append(str(extract_flow_hidden(
-                        config, root, sex=sex, direction=direction, cohort=None
-                    )))
-                    paths.append(str(build_external_source_candidates(
-                        config, root, sex=sex, direction=direction
-                    )))
-                    paths.append(str(extract_flow_hidden(
-                        config, root, sex=sex, direction=direction, cohort=cohort
-                    )))
-            results[stage] = {"status": "PASS", "paths": paths}
+                    paths.append(
+                        str(
+                            extract_flow_hidden(
+                                config, root, sex=sex, direction=direction, cohort=None
+                            )
+                        )
+                    )
+                    paths.append(
+                        str(
+                            build_external_source_candidates(
+                                config, root, sex=sex, direction=direction
+                            )
+                        )
+                    )
+                    paths.append(
+                        str(
+                            extract_flow_hidden(
+                                config, root, sex=sex, direction=direction, cohort=cohort
+                            )
+                        )
+                    )
+            results[stage] = {"paths": paths}
         elif stage == "datp":
             jobs = {
-                f"{direction}/{sex}": (sex, direction)
-                for direction in directions for sex in sexes
+                f"{direction}/{sex}": (sex, direction) for direction in directions for sex in sexes
             }
             if args.parallel and len(jobs) > 1:
                 flat = parallel_map(
@@ -150,15 +178,18 @@ def main() -> None:
                     ),
                     jobs,
                 )
-                results[stage] = {"status": "PASS", "jobs": flat}
+                results[stage] = {"jobs": flat}
             else:
-                results[stage] = {direction: {
-                    sex: str(train_datp(config, root, sex=sex, direction=direction))
-                    for sex in sexes} for direction in directions}
+                results[stage] = {
+                    direction: {
+                        sex: str(train_datp(config, root, sex=sex, direction=direction))
+                        for sex in sexes
+                    }
+                    for direction in directions
+                }
         elif stage == "predict":
             jobs = {
-                f"{direction}/{sex}": (sex, direction)
-                for direction in directions for sex in sexes
+                f"{direction}/{sex}": (sex, direction) for direction in directions for sex in sexes
             }
             if args.parallel and len(jobs) > 1:
                 flat = parallel_map(
@@ -167,11 +198,17 @@ def main() -> None:
                     ),
                     jobs,
                 )
-                results[stage] = {"status": "PASS", "jobs": flat}
+                results[stage] = {"jobs": flat}
             else:
-                results[stage] = {direction: {
-                    sex: str(predict_external_target(config, root, sex=sex, direction=direction))
-                    for sex in sexes} for direction in directions}
+                results[stage] = {
+                    direction: {
+                        sex: str(
+                            predict_external_target(config, root, sex=sex, direction=direction)
+                        )
+                        for sex in sexes
+                    }
+                    for direction in directions
+                }
         elif stage == "evaluate":
             if set(sexes) != {"female", "male"}:
                 raise ValueError("Evaluation requires --sex both for combined MAE")
@@ -201,31 +238,23 @@ def main() -> None:
                             )
                         )
                     )
-            results[stage] = {"status": "PASS", "paths": paths}
+            results[stage] = {"paths": paths}
         elif stage == "paired_predict":
             jobs = {
-                f"{direction}/{sex}": (sex, direction)
-                for direction in directions
-                for sex in sexes
+                f"{direction}/{sex}": (sex, direction) for direction in directions for sex in sexes
             }
             if args.parallel and len(jobs) > 1:
                 flat = parallel_map(
                     lambda sex, direction: str(
-                        predict_paired_target(
-                            config, root, sex=sex, direction=direction
-                        )
+                        predict_paired_target(config, root, sex=sex, direction=direction)
                     ),
                     jobs,
                 )
-                results[stage] = {"status": "PASS", "jobs": flat}
+                results[stage] = {"jobs": flat}
             else:
                 results[stage] = {
                     direction: {
-                        sex: str(
-                            predict_paired_target(
-                                config, root, sex=sex, direction=direction
-                            )
-                        )
+                        sex: str(predict_paired_target(config, root, sex=sex, direction=direction))
                         for sex in sexes
                     }
                     for direction in directions
@@ -235,9 +264,7 @@ def main() -> None:
                 raise ValueError("Paired evaluation requires --sex both")
             if args.parallel and len(directions) > 1:
                 results[stage] = parallel_map(
-                    lambda direction: evaluate_paired_age(
-                        config, root, direction=direction
-                    ),
+                    lambda direction: evaluate_paired_age(config, root, direction=direction),
                     {direction: (direction,) for direction in directions},
                 )
             else:
@@ -245,27 +272,6 @@ def main() -> None:
                     direction: evaluate_paired_age(config, root, direction=direction)
                     for direction in directions
                 }
-        marker = Path(config["output_root"])
-        marker = marker if marker.is_absolute() else root / marker
-        marker_name = (
-            f"{stage}_{args.sex}_{args.direction}_WORKER_COMPLETE.json"
-            if args.worker
-            else (
-                f"{stage}_COMPLETE.json"
-                if args.direction == "both"
-                else f"{stage}_{args.direction}_COMPLETE.json"
-            )
-        )
-        marker = marker / "pipeline" / marker_name
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.write_text(
-            json.dumps(
-                {"status": "PASS", "stage": stage, "sexes": list(sexes),
-                 "directions": list(directions), "result": results[stage]},
-                indent=2, ensure_ascii=False,
-            ) + "\n",
-            encoding="utf-8",
-        )
     print(json.dumps(results, indent=2, ensure_ascii=False))
 
 

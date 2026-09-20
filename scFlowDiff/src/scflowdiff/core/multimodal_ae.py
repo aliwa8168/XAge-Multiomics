@@ -1,4 +1,5 @@
 """Trainable wrapper around the deterministic Stage-1 multimodal AE."""
+
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -25,9 +26,7 @@ def normalize_stage1_state_dict(
     if not has_legacy:
         return state_dict, False
     remapped = {
-        current_prefix + key[len(legacy_prefix) :]
-        if key.startswith(legacy_prefix)
-        else key: value
+        current_prefix + key[len(legacy_prefix) :] if key.startswith(legacy_prefix) else key: value
         for key, value in state_dict.items()
     }
     return remapped, True
@@ -52,7 +51,9 @@ class MultimodalAE(nn.Module):
         self.ae_scheduler = ae_scheduler
 
     def configure_optimizers(self) -> dict[str, Any]:
-        parameters = [parameter for parameter in self.ae_model.parameters() if parameter.requires_grad]
+        parameters = [
+            parameter for parameter in self.ae_model.parameters() if parameter.requires_grad
+        ]
         if not parameters:
             return {}
         result: dict[str, Any] = {"optimizer": self.ae_optimizer(parameters)}
@@ -87,9 +88,7 @@ class MultimodalAE(nn.Module):
     ) -> dict[str, torch.Tensor]:
         rna_counts = batch[ModelEnum.RNA_COUNTS.value].float()
         rna_params = params["rna"]
-        rna_reconstruction = -log_nb_positive(
-            rna_counts, rna_params["mu"], rna_params["theta"]
-        )
+        rna_reconstruction = -log_nb_positive(rna_counts, rna_params["mu"], rna_params["theta"])
         output = {"rna_loss": rna_reconstruction.sum(dim=1).mean()}
         if "atac" in params:
             atac_values = batch[ModelEnum.ATAC_VALUES.value].float().clamp(0.0, 1.0)

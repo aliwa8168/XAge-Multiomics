@@ -10,24 +10,6 @@ except ImportError:
             return self.value
 
 
-class DatasetEnum(StrEnum):
-    """Enum for dataset keys."""
-
-    TISSUE = "tissue"
-    TISSUE_GENERAL = "tissue_general"
-    DONOR_ID = "donor_id"
-    ASSAY = "assay"
-    SUSPENSION_TYPE = "suspension_type"
-    DATASET_ID = "dataset_id"
-    NNZ = "nnz"
-    RAW_SUM = "raw_sum"
-    N_MEASURED_VARS = "n_measured_vars"
-    SEX = "sex"
-    DISEASE = "disease"
-    DEVELOPMENT_STAGE = "development_stage"
-    CELL_TYPE = "cell_type"
-
-
 class ModelEnum(StrEnum):
     """Enum for model keys."""
 
@@ -46,11 +28,3 @@ class ModelEnum(StrEnum):
     ATAC_VALUES_SUBSET = "atac_values_subset"
     ATAC_PEAKS_SUBSET = "atac_peaks_subset"
     CELL_TYPE = "cell_type"
-
-
-class LossEnum(StrEnum):
-    """Enum for model keys."""
-
-    LLH_LOSS = "llh"
-    DIFF_LOSS = "diff"
-    CR_LOSS = "cr"

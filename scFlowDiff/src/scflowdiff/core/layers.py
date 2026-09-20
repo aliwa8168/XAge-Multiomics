@@ -26,9 +26,13 @@ NORM_LAYERS = {
 }
 
 
-def log1p_transform(genes: torch.Tensor, counts: torch.Tensor, zero_encoding: bool = False) -> torch.Tensor:
+def log1p_transform(
+    genes: torch.Tensor, counts: torch.Tensor, zero_encoding: bool = False
+) -> torch.Tensor:
     if zero_encoding:
-        return genes * torch.where(counts == 0, torch.tensor(-1.0, device=counts.device), torch.log1p(counts))
+        return genes * torch.where(
+            counts == 0, torch.tensor(-1.0, device=counts.device), torch.log1p(counts)
+        )
     return genes * torch.log1p(counts)
 
 
@@ -69,7 +73,6 @@ class ProjectionConcat(nn.Module):
         self.mix = nn.Linear(n_embed * 2, n_embed)
 
     def forward(self, genes: torch.Tensor, counts: torch.Tensor) -> torch.Tensor:
-        # More efficient: expand counts to match genes shape
         log_counts = torch.log1p(counts).expand(-1, -1, genes.shape[-1])
         return self.mix(torch.cat([genes, log_counts], dim=-1))
 
@@ -78,7 +81,9 @@ class SoftBinProjection(nn.Module):
     def __init__(self, n_embed: int, n_bins: int = 10, hidden_dim: int = 64):
         super().__init__()
         self.n_bins = n_bins
-        self.mlp_count = nn.Sequential(nn.Linear(1, hidden_dim), nn.SiLU(), nn.Linear(hidden_dim, self.n_bins))
+        self.mlp_count = nn.Sequential(
+            nn.Linear(1, hidden_dim), nn.SiLU(), nn.Linear(hidden_dim, self.n_bins)
+        )
         self.bin_embeddings = nn.Parameter(torch.randn(self.n_bins, n_embed))
 
     def forward(self, genes: torch.Tensor, counts: torch.Tensor) -> torch.Tensor:
@@ -102,7 +107,6 @@ PROJ_FUNC = {
 
 def modulate(x, shift: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
     """Applies adaptive layer normalization modulation."""
-    # return x * (1 + scale.unsqueeze(1)) + shift.unsqueeze(1)
     return x * (1 + scale) + shift
 
 
@@ -111,7 +115,9 @@ class InputTransformerAE(nn.Module):
         self,
         n_genes: int,
         n_embed: int,
-        agg_func: Literal["log1p", "anscombe", "sqrt", "proj", "projlog1p", "projconcat", "softbin", "log1pzero"],
+        agg_func: Literal[
+            "log1p", "anscombe", "sqrt", "proj", "projlog1p", "projconcat", "softbin", "log1pzero"
+        ],
         n_atac: int | None = None,
         atac_agg_func: Literal[
             "log1p", "anscombe", "sqrt", "proj", "projlog1p", "projconcat", "softbin", "log1pzero"
@@ -135,7 +141,9 @@ class InputTransformerAE(nn.Module):
             if atac_agg_func in ["proj", "projlog1p", "projconcat", "softbin"]:
                 self.atac_projection = PROJ_FUNC[atac_agg_func](n_embed)
 
-    def token_embedding(self, tokens: torch.Tensor, modality: Literal["rna", "atac"] = "rna") -> torch.Tensor:
+    def token_embedding(
+        self, tokens: torch.Tensor, modality: Literal["rna", "atac"] = "rna"
+    ) -> torch.Tensor:
         """Return token embeddings for decoder queries without value projection."""
         if modality == "rna":
             return self.gene_embedding(tokens)
@@ -154,7 +162,9 @@ class InputTransformerAE(nn.Module):
         if counts is None or genes is None:
             raise ValueError("counts and genes/tokens must both be provided to InputTransformerAE")
         if counts.shape != genes.shape:
-            raise ValueError(f"counts shape {tuple(counts.shape)} must match token shape {tuple(genes.shape)}")
+            raise ValueError(
+                f"counts shape {tuple(counts.shape)} must match token shape {tuple(genes.shape)}"
+            )
         if modality == "rna":
             genes_emb = self.gene_embedding(genes.long())
             output = self.projection(genes_emb, counts.unsqueeze(-1))
@@ -182,28 +192,25 @@ class SelfAttention(nn.Module):
         self.n_embed = n_embed
         self.dropout = dropout
 
-        # key, query, value projections for all heads, but in a batch
         self.c_attn = nn.Linear(self.n_embed, 3 * self.n_embed, bias=bias)
-        # output projection
         self.c_proj = nn.Linear(self.n_embed, self.n_embed, bias=bias)
-        # regularization
         self.resid_dropout = nn.Dropout(self.dropout)
         self.flex_attention = flex_attention
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         B, S, D = x.shape
 
-        # calculate query, key, values for all heads in batch
         q, k, v = self.c_attn(x).split(self.n_embed, dim=2)
         k = k.view(B, S, self.n_head, D // self.n_head)
         q = q.view(B, S, self.n_head, D // self.n_head)
         q, k = q.transpose(1, 2), k.transpose(1, 2)
         v = v.view(B, S, self.n_head, D // self.n_head).transpose(1, 2)  # (B, nH, S, hD)
 
-        y: torch.Tensor = self.flex_attention(q, k, v, block_mask=None, score_mod=None, return_lse=False)
-        y = y.transpose(1, 2).contiguous().view(B, S, D)  # re-assemble all head outputs side by side
+        y: torch.Tensor = self.flex_attention(
+            q, k, v, block_mask=None, score_mod=None, return_lse=False
+        )
+        y = y.transpose(1, 2).contiguous().view(B, S, D)
 
-        # output projection
         y = self.resid_dropout(self.c_proj(y))
         return y
 
@@ -239,8 +246,12 @@ class Block(nn.Module):
     ):
         super().__init__()
 
-        self.ln_1 = NORM_LAYERS[norm_layer](n_embed, eps=layernorm_eps, elementwise_affine=elementwise_affine)
-        self.ln_2 = NORM_LAYERS[norm_layer](n_embed, eps=layernorm_eps, elementwise_affine=elementwise_affine)
+        self.ln_1 = NORM_LAYERS[norm_layer](
+            n_embed, eps=layernorm_eps, elementwise_affine=elementwise_affine
+        )
+        self.ln_2 = NORM_LAYERS[norm_layer](
+            n_embed, eps=layernorm_eps, elementwise_affine=elementwise_affine
+        )
 
         self.attn = SelfAttention(
             n_embed=n_embed,
@@ -253,7 +264,9 @@ class Block(nn.Module):
 
         self.use_adaln = use_adaln
         if use_adaln:
-            self.adaln_modulation = nn.Sequential(nn.SiLU(), nn.Linear(n_embed, 6 * n_embed, bias=True))
+            self.adaln_modulation = nn.Sequential(
+                nn.SiLU(), nn.Linear(n_embed, 6 * n_embed, bias=True)
+            )
 
     def forward(
         self,
@@ -261,8 +274,8 @@ class Block(nn.Module):
         condition: torch.Tensor | None = None,
     ) -> torch.Tensor:
         if self.use_adaln:
-            shift_attn, scale_attn, gate_attn, shift_mlp, scale_mlp, gate_mlp = self.adaln_modulation(condition).chunk(
-                6, dim=-1
+            shift_attn, scale_attn, gate_attn, shift_mlp, scale_mlp, gate_mlp = (
+                self.adaln_modulation(condition).chunk(6, dim=-1)
             )
             norm1_out = modulate(self.ln_1(x), scale_attn, shift_attn)
             x = x + gate_attn * self.attn(norm1_out)
@@ -289,9 +302,9 @@ class CrossAttention(nn.Module):
         self.n_head = n_head
         self.n_embed = n_embed
 
-        self.c_attn = nn.Linear(n_embed, 2 * n_embed, bias=bias)  # key, value projections for x
-        self.c_attn_q = nn.Linear(n_embed, n_embed, bias=bias)  # key, projection for q
-        self.c_proj = nn.Linear(n_embed, n_embed, bias=bias)  # output projection
+        self.c_attn = nn.Linear(n_embed, 2 * n_embed, bias=bias)
+        self.c_attn_q = nn.Linear(n_embed, n_embed, bias=bias)
+        self.c_proj = nn.Linear(n_embed, n_embed, bias=bias)
         self.flex_attention = flex_attention
         self.resid_dropout = nn.Dropout(dropout)
 
@@ -302,7 +315,7 @@ class CrossAttention(nn.Module):
         key_padding_mask: torch.Tensor | None = None,
     ) -> torch.Tensor:
         B, S, _ = x.shape
-        _, M, Dout = q.shape  # get seq_len of inducing points
+        _, M, Dout = q.shape
 
         k, v = self.c_attn(x).split(self.n_embed, dim=-1)
         q = self.c_attn_q(q)
@@ -366,8 +379,12 @@ class CrossAttentionBlock(nn.Module):
         self.mlp = MLP(n_embed=n_embed, multiple_of=multiple_of)
         self.use_adaln = use_adaln
         if use_adaln:
-            self.adaln_modulation = nn.Sequential(nn.SiLU(), nn.Linear(n_embed, 6 * n_embed, bias=True))
-            self.adaln_modulation_q = nn.Sequential(nn.SiLU(), nn.Linear(n_embed, 2 * n_embed, bias=True))
+            self.adaln_modulation = nn.Sequential(
+                nn.SiLU(), nn.Linear(n_embed, 6 * n_embed, bias=True)
+            )
+            self.adaln_modulation_q = nn.Sequential(
+                nn.SiLU(), nn.Linear(n_embed, 2 * n_embed, bias=True)
+            )
 
     def forward(
         self,
@@ -378,10 +395,10 @@ class CrossAttentionBlock(nn.Module):
     ) -> torch.Tensor:
         B, _, _ = x.shape
         if self.inducing_points is not None and q is None:
-            q = self.inducing_points.expand(B, -1, -1)  # expand inducing points over batches without allocation
+            q = self.inducing_points.expand(B, -1, -1)
         if self.use_adaln:
-            shift_attn, scale_attn, gate_attn, shift_mlp, scale_mlp, gate_mlp = self.adaln_modulation(condition).chunk(
-                6, dim=-1
+            shift_attn, scale_attn, gate_attn, shift_mlp, scale_mlp, gate_mlp = (
+                self.adaln_modulation(condition).chunk(6, dim=-1)
             )
             shift_q, scale_q = self.adaln_modulation_q(condition).chunk(2, dim=-1)
             norm1_xout = modulate(self.ln_1(x), scale_attn, shift_attn)
@@ -401,9 +418,6 @@ class CrossAttentionBlock(nn.Module):
         return f"(inducing_points): Parameter(shape={self.inducing_points.shape})"
 
 
-##########################
-#     Layers for DiT     #
-##########################
 class TimestepEmbedder(nn.Module):
     """Embeds scalar timesteps into vector representations."""
 
@@ -420,7 +434,9 @@ class TimestepEmbedder(nn.Module):
     def timestep_embedding(t: torch.Tensor, dim: int, max_period: int = 10000) -> torch.Tensor:
         """Creates sinusoidal timestep embeddings."""
         half = dim // 2
-        freqs = torch.exp(-math.log(max_period) * torch.arange(half, dtype=torch.float32) / half).to(t.device)
+        freqs = torch.exp(
+            -math.log(max_period) * torch.arange(half, dtype=torch.float32) / half
+        ).to(t.device)
         args = t[:, None].float() * freqs[None]
         embedding = torch.cat([torch.cos(args), torch.sin(args)], dim=-1)
         if dim % 2:

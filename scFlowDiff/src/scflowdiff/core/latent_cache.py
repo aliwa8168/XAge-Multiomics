@@ -140,9 +140,7 @@ def build_latent_cache(
             "Set MMFLOW_REBUILD_LATENT_CACHE=1 to preserve it as stale and rebuild."
         )
 
-    temp_dir = cache_dir.with_name(
-        f".{cache_dir.name}.building-{os.getpid()}-{time.time_ns()}"
-    )
+    temp_dir = cache_dir.with_name(f".{cache_dir.name}.building-{os.getpid()}-{time.time_ns()}")
     temp_dir.mkdir(parents=True, exist_ok=False)
     split_records: dict[str, Any] = {}
 
@@ -196,7 +194,14 @@ def build_latent_cache(
 
         write_batch(first_gpu, first_rna, first_atac)
         print(
-            json.dumps({"event": "latent_cache_progress", "split": split_name, "cells": offset, "total": n_cells}),
+            json.dumps(
+                {
+                    "event": "latent_cache_progress",
+                    "split": split_name,
+                    "cells": offset,
+                    "total": n_cells,
+                }
+            ),
             flush=True,
         )
         for batch_number, batch in enumerate(iterator, start=2):
@@ -209,7 +214,12 @@ def build_latent_cache(
             if batch_number % 100 == 0 or offset == n_cells:
                 print(
                     json.dumps(
-                        {"event": "latent_cache_progress", "split": split_name, "cells": offset, "total": n_cells}
+                        {
+                            "event": "latent_cache_progress",
+                            "split": split_name,
+                            "cells": offset,
+                            "total": n_cells,
+                        }
                     ),
                     flush=True,
                 )
@@ -230,13 +240,9 @@ def build_latent_cache(
         "provenance": provenance,
         "splits": split_records,
     }
-    (temp_dir / "manifest.json").write_text(
-        json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
-    )
+    (temp_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     if cache_dir.exists():
-        stale_dir = cache_dir.with_name(
-            f"{cache_dir.name}.stale-{time.strftime('%Y%m%d-%H%M%S')}"
-        )
+        stale_dir = cache_dir.with_name(f"{cache_dir.name}.stale-{time.strftime('%Y%m%d-%H%M%S')}")
         cache_dir.rename(stale_dir)
         print(f"Preserved incompatible latent cache at {stale_dir}", flush=True)
     temp_dir.rename(cache_dir)

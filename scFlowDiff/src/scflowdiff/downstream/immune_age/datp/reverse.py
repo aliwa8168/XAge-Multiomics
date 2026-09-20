@@ -5,6 +5,7 @@ observed donor-by-cell-type ATAC context are kept at the same row granularity.
 Missing donor/cell-type combinations in the global context are filled only
 from the corresponding training fold.
 """
+
 from __future__ import annotations
 
 import warnings
@@ -48,9 +49,7 @@ class ArrayScaler:
         return result
 
 
-def _fit_pca(
-    values: np.ndarray, components: int, seed: int, *, whiten: bool = False
-) -> PCA:
+def _fit_pca(values: np.ndarray, components: int, seed: int, *, whiten: bool = False) -> PCA:
     effective = min(int(components), len(values) - 1, values.shape[1])
     if effective < 1:
         raise RuntimeError("Insufficient reverse DATP rows/features for PCA")
@@ -70,7 +69,9 @@ def _fit_cell_type_fill(
 ) -> np.ndarray:
     fills = []
     for cell_type_id in cell_type_ids:
-        rows = [lookup[(donor, cell_type_id)] for donor in donors if (donor, cell_type_id) in lookup]
+        rows = [
+            lookup[(donor, cell_type_id)] for donor in donors if (donor, cell_type_id) in lookup
+        ]
         if not rows:
             raise RuntimeError(f"No training ATAC context for cell-type id {cell_type_id}")
         fills.append(np.median(context[rows], axis=0))
@@ -84,9 +85,7 @@ def _donor_tensor(
     context: np.ndarray,
     cell_type_fill: np.ndarray,
 ) -> np.ndarray:
-    result = np.empty(
-        (len(donors), len(cell_type_ids), context.shape[1]), dtype=np.float64
-    )
+    result = np.empty((len(donors), len(cell_type_ids), context.shape[1]), dtype=np.float64)
     for donor_index, donor in enumerate(donors):
         for type_index, cell_type_id in enumerate(cell_type_ids):
             row = lookup.get((donor, cell_type_id))
@@ -106,9 +105,7 @@ def fit_global_state(
     seed: int,
 ) -> tuple[dict[str, Any], np.ndarray]:
     fill = _fit_cell_type_fill(donors, cell_type_ids, lookup, context)
-    flat = _donor_tensor(donors, cell_type_ids, lookup, context, fill).reshape(
-        len(donors), -1
-    )
+    flat = _donor_tensor(donors, cell_type_ids, lookup, context, fill).reshape(len(donors), -1)
     scaler = ArrayScaler.fit(flat)
     scaled = scaler.transform(flat)
     pca = _fit_pca(scaled, components, seed)
@@ -210,9 +207,7 @@ def transform_cell_type(
     kept_global = global_scores[[donor_position[donor] for donor in kept]]
     local_scaled = state["local_scaler"].transform(context[rows])
     residual = local_scaled - state["ridge"].predict(kept_global)
-    local_scores = state["local_pca"].transform(
-        state["residual_scaler"].transform(residual)
-    )
+    local_scores = state["local_pca"].transform(state["residual_scaler"].transform(residual))
     hidden_scores = state["hidden_pca"].transform(
         state["hidden_scaler"].transform(flow_hidden[rows])
     )
@@ -244,14 +239,10 @@ def _score(truth: np.ndarray, prediction: np.ndarray) -> dict[str, float]:
 def _fit_pls(
     design: np.ndarray, target: np.ndarray, requested: int
 ) -> tuple[PLSRegression, int, bool]:
-    effective = max(
-        1, min(int(requested), design.shape[1], len(design) - 1, target.shape[1])
-    )
+    effective = max(1, min(int(requested), design.shape[1], len(design) - 1, target.shape[1]))
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ConvergenceWarning)
-        model = PLSRegression(
-            n_components=effective, scale=True, max_iter=2000
-        ).fit(design, target)
+        model = PLSRegression(n_components=effective, scale=True, max_iter=2000).fit(design, target)
     warned = any(issubclass(item.category, ConvergenceWarning) for item in caught)
     return model, effective, warned
 
@@ -307,17 +298,13 @@ def fit_reverse_datp_bundle(
                 "train": train_donors,
                 "valid": valid_donors,
                 "train_scores": train_scores,
-                "valid_scores": transform_global(
-                    state, valid_donors, lookup, source_context
-                ),
+                "valid_scores": transform_global(state, valid_donors, lookup, source_context),
             }
         )
 
     selection: list[dict[str, Any]] = []
     states: list[dict[str, Any]] = []
-    for type_index, (cell_type, table) in enumerate(
-        target_table.groupby("cell_type", sort=False)
-    ):
+    for type_index, (cell_type, table) in enumerate(target_table.groupby("cell_type", sort=False)):
         cell_type = str(cell_type)
         cell_type_id = cell_types.index(cell_type)
         columns = table["feature"].astype(str).tolist()
@@ -351,9 +338,7 @@ def fit_reverse_datp_bundle(
             )
             train_target = target.loc[train_kept, columns].to_numpy(np.float64)
             for requested in pls_components:
-                model, used, warned = _fit_pls(
-                    train_design, train_target, requested
-                )
+                model, used, warned = _fit_pls(train_design, train_target, requested)
                 for donor, row in zip(valid_kept, model.predict(valid_design)):
                     predictions[requested][position[donor]] = row
                 effective[requested].append(used)
@@ -361,9 +346,7 @@ def fit_reverse_datp_bundle(
         candidates = []
         for requested, prediction in predictions.items():
             if not np.isfinite(prediction).all():
-                raise RuntimeError(
-                    f"Incomplete reverse OOF prediction for {cell_type}/{requested}"
-                )
+                raise RuntimeError(f"Incomplete reverse OOF prediction for {cell_type}/{requested}")
             candidates.append(
                 {
                     "requested_components": requested,
@@ -381,9 +364,7 @@ def fit_reverse_datp_bundle(
                 row["requested_components"],
             ),
         )
-        selection.append(
-            {"cell_type": cell_type, "candidates": candidates, "selected": selected}
-        )
+        selection.append({"cell_type": cell_type, "candidates": candidates, "selected": selected})
 
     global_state, global_scores = fit_global_state(
         donors,
@@ -394,9 +375,7 @@ def fit_reverse_datp_bundle(
         seed=seed,
     )
     selected_by_type = {row["cell_type"]: row["selected"] for row in selection}
-    for type_index, (cell_type, table) in enumerate(
-        target_table.groupby("cell_type", sort=False)
-    ):
+    for type_index, (cell_type, table) in enumerate(target_table.groupby("cell_type", sort=False)):
         cell_type = str(cell_type)
         cell_type_id = cell_types.index(cell_type)
         columns = table["feature"].astype(str).tolist()
@@ -423,9 +402,7 @@ def fit_reverse_datp_bundle(
                 **state,
                 "columns": columns,
                 "model": model,
-                "requested_components": selected_by_type[cell_type][
-                    "requested_components"
-                ],
+                "requested_components": selected_by_type[cell_type]["requested_components"],
                 "effective_components": used,
                 "convergence_warning": warned,
                 "n_development": len(kept),
@@ -435,7 +412,6 @@ def fit_reverse_datp_bundle(
     target_order = target_table["feature"].astype(str).tolist()
     return {
         "run_id": f"datp_atac_to_rna_seed{seed}",
-        "status": "PASS",
         "sex": sex,
         "direction": "atac_to_rna",
         "source_modality": "atac",
@@ -464,9 +440,7 @@ def predict_reverse_target(
     lookup: dict[tuple[str, int], int],
 ) -> pd.DataFrame:
     """Apply a locked reverse DATP without reading query RNA or age."""
-    global_scores = transform_global(
-        bundle["global_state"], donors, lookup, source_context
-    )
+    global_scores = transform_global(bundle["global_state"], donors, lookup, source_context)
     output = pd.DataFrame(index=donors, columns=bundle["target_order"], dtype=float)
     medians = dict(zip(bundle["target_order"], bundle["target_medians"]))
     for state in bundle["states"]:
@@ -476,9 +450,7 @@ def predict_reverse_target(
         if kept:
             output.loc[kept, state["columns"]] = state["model"].predict(design)
         for donor in set(donors).difference(kept):
-            output.loc[donor, state["columns"]] = [
-                medians[column] for column in state["columns"]
-            ]
+            output.loc[donor, state["columns"]] = [medians[column] for column in state["columns"]]
     if not np.isfinite(output.to_numpy(float)).all():
         raise RuntimeError("Non-finite reverse DATP predictions")
     return output

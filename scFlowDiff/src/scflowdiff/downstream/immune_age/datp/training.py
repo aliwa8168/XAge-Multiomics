@@ -1,4 +1,5 @@
 """Donor-level five-fold OOF selection and final bidirectional DATP fitting."""
+
 from __future__ import annotations
 
 import warnings
@@ -76,7 +77,9 @@ def _score(truth: np.ndarray, prediction: np.ndarray) -> dict[str, float]:
     evaluable = true_sd > 1e-12
     return {
         "median_feature_wise_donor_pcc": float(np.nanmedian(correlations)),
-        "median_between_donor_sd_ratio": float(np.nanmedian(pred_sd[evaluable] / true_sd[evaluable])),
+        "median_between_donor_sd_ratio": float(
+            np.nanmedian(pred_sd[evaluable] / true_sd[evaluable])
+        ),
         "mae": float(np.mean(np.abs(prediction - truth))),
     }
 
@@ -197,8 +200,7 @@ def fit_datp_bundle(
             )
             scaler = _target_scaler(target.loc[train_kept, columns].to_numpy(float))
             y_train = np.clip(
-                (target.loc[train_kept, columns].to_numpy(float) - scaler["mean"])
-                / scaler["sd"],
+                (target.loc[train_kept, columns].to_numpy(float) - scaler["mean"]) / scaler["sd"],
                 -clip_z,
                 clip_z,
             )
@@ -238,7 +240,9 @@ def fit_datp_bundle(
                 row["requested_components"],
             ),
         )
-        selection.append({"cell_type": cell_type, "candidates": candidate_rows, "selected": selected})
+        selection.append(
+            {"cell_type": cell_type, "candidates": candidate_rows, "selected": selected}
+        )
 
         design_state, _ = fit_context(source, cell_type, seed + ct_index * 100)
         design = transform_design(source, design_state)
@@ -292,7 +296,6 @@ def fit_datp_bundle(
         )
     return {
         "run_id": f"datp_{spec.name}_seed{seed}",
-        "status": "PASS",
         "sex": sex,
         "direction": spec.name,
         "source_modality": spec.source_modality,

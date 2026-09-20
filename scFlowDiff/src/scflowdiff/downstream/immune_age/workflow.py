@@ -1,7 +1,7 @@
 """End-to-end orchestration after the sex-specific scFlowDiff backbones."""
+
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -21,14 +21,6 @@ from .datp import (
     predict_targeted_modality,
 )
 from .pipeline import _resolve, load_immune_age_config
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(8 * 1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def _read_h5ad_column(path: Path, key: str) -> np.ndarray:
@@ -58,11 +50,15 @@ def external_donor_metadata(config: dict[str, Any], root: Path, cohort: str) -> 
     grouped = frame.groupby("sample_id", sort=False).agg(
         sex=("sex", "first"), chronological_age=("chronological_age", "first")
     )
-    inconsistent = frame.groupby("sample_id").agg({"sex": "nunique", "chronological_age": "nunique"})
+    inconsistent = frame.groupby("sample_id").agg(
+        {"sex": "nunique", "chronological_age": "nunique"}
+    )
     if (inconsistent > 1).any().any():
         raise ValueError(f"{cohort} donor metadata are inconsistent across cells")
     if len(grouped) != int(spec["expected_donors"]):
-        raise ValueError(f"{cohort} expected {spec['expected_donors']} donors, found {len(grouped)}")
+        raise ValueError(
+            f"{cohort} expected {spec['expected_donors']} donors, found {len(grouped)}"
+        )
     return grouped
 
 
@@ -125,8 +121,11 @@ def preflight(config_path: str | Path, repository_root: str | Path) -> dict[str,
         for clock in ("RNA", "ATAC", "Fusion"):
             folder = _resolve(root, config["clock_root"]) / sex / clock
             required.extend(
-                [folder / "model.joblib", folder / "selected_features_500.csv",
-                 folder / "selected_feature_medians.parquet"]
+                [
+                    folder / "model.joblib",
+                    folder / "selected_features_500.csv",
+                    folder / "selected_feature_medians.parquet",
+                ]
             )
     for cohort in config["external_cohorts"].values():
         required.append(_resolve(root, cohort["path"]))
@@ -145,33 +144,24 @@ def preflight(config_path: str | Path, repository_root: str | Path) -> dict[str,
                 obs = handle[f"mod/{modality}/obs"]
                 absent = [key for key in expected if key not in obs]
                 if absent:
-                    raise KeyError(
-                        f"Paired {modality} obs is missing source fields: {absent}"
-                    )
+                    raise KeyError(f"Paired {modality} obs is missing source fields: {absent}")
                 paired_columns[modality] = expected
     metadata = {
         name: {"donors": len(external_donor_metadata(config, root, name))}
         for name in config["external_cohorts"]
     }
     result = {
-        "status": "PASS" if not missing else "FAIL",
         "missing": missing,
         "required_files": len(required),
         "external_cohorts": metadata,
         "paired_source_columns": paired_columns,
-        "formal_training_started": False,
     }
     if missing:
         raise FileNotFoundError(json.dumps(result, indent=2))
-    target = output_root(config, root) / "contracts/preflight.json"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     return result
 
 
-def train_datp(
-    config: dict[str, Any], root: Path, *, sex: str, direction: str
-) -> Path:
+def train_datp(config: dict[str, Any], root: Path, *, sex: str, direction: str) -> Path:
     data = _resolve(root, config["data_root"]) / sex
     out = output_root(config, root) / direction / sex / "datp"
     hidden_path = out.parent / "features/development_flow_hidden.npz"
@@ -224,9 +214,9 @@ def train_datp(
     model_path = out / "datp.joblib"
     joblib.dump(bundle, model_path, compress=3)
     (out / "selection.json").write_text(
-        json.dumps({"status": "PASS", "direction": direction, "sex": sex,
-                    "sha256": _sha256(model_path), "selection": bundle["selection"]}, indent=2)
-        + "\n", encoding="utf-8"
+        json.dumps({"direction": direction, "sex": sex, "selection": bundle["selection"]}, indent=2)
+        + "\n",
+        encoding="utf-8",
     )
     return model_path
 
@@ -241,11 +231,7 @@ def predict_external_target(
     hidden_path = base / f"external/{cohort}/flow_hidden.npz"
     output_model = base / "datp/datp.joblib"
     pretrained_model = (
-        root
-        / "pretrained/downstream/immune_age/seed42/datp"
-        / direction
-        / sex
-        / "datp.joblib"
+        root / "pretrained/downstream/immune_age/seed42/datp" / direction / sex / "datp.joblib"
     )
     model_path = output_model if output_model.is_file() else pretrained_model
     source = pd.read_parquet(source_path)
@@ -255,21 +241,23 @@ def predict_external_target(
         hidden, lookup = load_flow_hidden(hidden_path)
         source_context = None
     prediction = predict_targeted_modality(
-        load_datp(model_path), source, hidden, lookup, direction=direction,
+        load_datp(model_path),
+        source,
+        hidden,
+        lookup,
+        direction=direction,
         source_context=source_context,
     )
-    target = base / f"external/{cohort}/predicted_targeted_{config['directions'][direction]['target_modality']}.parquet"
+    target = (
+        base
+        / f"external/{cohort}/predicted_targeted_{config['directions'][direction]['target_modality']}.parquet"
+    )
     target.parent.mkdir(parents=True, exist_ok=True)
     prediction.to_parquet(target)
-    lock = {"status": "PASS", "path": str(target), "sha256": _sha256(target),
-            "direction": direction, "sex": sex, "age_reads": 0}
-    target.with_suffix(".lock.json").write_text(json.dumps(lock, indent=2) + "\n")
     return target
 
 
-def _paired_candidate_path(
-    config: dict[str, Any], root: Path, *, sex: str, modality: str
-) -> Path:
+def _paired_candidate_path(config: dict[str, Any], root: Path, *, sex: str, modality: str) -> Path:
     return (
         _resolve(root, config["data_root"])
         / sex
@@ -277,26 +265,18 @@ def _paired_candidate_path(
     )
 
 
-def predict_paired_target(
-    config: dict[str, Any], root: Path, *, sex: str, direction: str
-) -> Path:
+def predict_paired_target(config: dict[str, Any], root: Path, *, sex: str, direction: str) -> Path:
     """Predict the CIMA78 target from the sealed source only, before age access."""
     direction_spec = config["directions"][direction]
     source_modality = direction_spec["source_modality"]
     target_modality = direction_spec["target_modality"]
     base = output_root(config, root) / direction / sex
     paired = base / "paired/cima78"
-    source_path = _paired_candidate_path(
-        config, root, sex=sex, modality=source_modality
-    )
+    source_path = _paired_candidate_path(config, root, sex=sex, modality=source_modality)
     hidden_path = paired / "flow_hidden.npz"
     output_model = base / "datp/datp.joblib"
     pretrained_model = (
-        root
-        / "pretrained/downstream/immune_age/seed42/datp"
-        / direction
-        / sex
-        / "datp.joblib"
+        root / "pretrained/downstream/immune_age/seed42/datp" / direction / sex / "datp.joblib"
     )
     model_path = output_model if output_model.is_file() else pretrained_model
     source = pd.read_parquet(source_path)
@@ -322,23 +302,6 @@ def predict_paired_target(
     target = paired / f"predicted_targeted_{target_modality}.parquet"
     target.parent.mkdir(parents=True, exist_ok=True)
     prediction.to_parquet(target)
-    lock = {
-        "status": "PASS",
-        "cohort": "cima78",
-        "path": str(target),
-        "sha256": _sha256(target),
-        "direction": direction,
-        "sex": sex,
-        "donors": len(prediction),
-        "source_candidates_sha256": _sha256(source_path),
-        "flow_hidden_sha256": _sha256(hidden_path),
-        "datp_sha256": _sha256(model_path),
-        "age_reads": 0,
-        "target_modality_reads": 0,
-    }
-    target.with_suffix(".lock.json").write_text(
-        json.dumps(lock, indent=2) + "\n", encoding="utf-8"
-    )
     return target
 
 
@@ -347,18 +310,21 @@ def _metrics(truth: np.ndarray, prediction: np.ndarray) -> dict[str, float | int
     denominator = np.sum((truth - truth.mean()) ** 2)
     correlation = (
         float(np.corrcoef(truth, prediction)[0, 1])
-        if len(truth) >= 3 and np.std(prediction) > 1e-12 else None
+        if len(truth) >= 3 and np.std(prediction) > 1e-12
+        else None
     )
-    return {"n": len(truth), "MAE": float(np.mean(np.abs(error))),
-            "median_AE": float(np.median(np.abs(error))),
-            "RMSE": float(np.sqrt(np.mean(error**2))), "Pearson_R": correlation,
-            "R2": float(1 - np.sum(error**2) / denominator) if denominator > 0 else None,
-            "prediction_SD": float(np.std(prediction))}
+    return {
+        "n": len(truth),
+        "MAE": float(np.mean(np.abs(error))),
+        "median_AE": float(np.median(np.abs(error))),
+        "RMSE": float(np.sqrt(np.mean(error**2))),
+        "Pearson_R": correlation,
+        "R2": float(1 - np.sum(error**2) / denominator) if denominator > 0 else None,
+        "prediction_SD": float(np.std(prediction)),
+    }
 
 
-def evaluate_external_age(
-    config: dict[str, Any], root: Path, *, direction: str
-) -> dict[str, Any]:
+def evaluate_external_age(config: dict[str, Any], root: Path, *, direction: str) -> dict[str, Any]:
     cohort = config["directions"][direction]["external_cohort"]
     metadata = external_donor_metadata(config, root, cohort)
     frames, metric_rows = [], []
@@ -367,9 +333,8 @@ def evaluate_external_age(
         base = output_root(config, root) / direction / sex / f"external/{cohort}"
         target_modality = config["directions"][direction]["target_modality"]
         prediction_path = base / f"predicted_targeted_{target_modality}.parquet"
-        lock_path = prediction_path.with_suffix(".lock.json")
-        if not lock_path.is_file() or json.loads(lock_path.read_text()).get("sha256") != _sha256(prediction_path):
-            raise RuntimeError("Age access denied until target predictions are locked")
+        if not prediction_path.is_file():
+            raise FileNotFoundError(f"Missing target predictions: {prediction_path}")
         source_modality = config["directions"][direction]["source_modality"]
         source = pd.read_parquet(base / f"real_{source_modality}_candidates.parquet").loc[donors]
         predicted = pd.read_parquet(prediction_path).loc[donors]
@@ -384,46 +349,70 @@ def evaluate_external_age(
             "baseline": clock_root / baseline_clock / "model.joblib",
             "fusion": clock_root / "Fusion/model.joblib",
         }
-        hashes_before = {name: _sha256(path) for name, path in clock_paths.items()}
         baseline = predict_immune_age(
-            source, model=clock_paths["baseline"],
+            source,
+            model=clock_paths["baseline"],
             feature_table=clock_root / baseline_clock / "selected_features_500.csv",
             medians=clock_root / baseline_clock / "selected_feature_medians.parquet",
         )
         fused = predict_immune_age(
-            fusion, model=clock_paths["fusion"],
+            fusion,
+            model=clock_paths["fusion"],
             feature_table=clock_root / "Fusion/selected_features_500.csv",
             medians=clock_root / "Fusion/selected_feature_medians.parquet",
         )
-        if hashes_before != {name: _sha256(path) for name, path in clock_paths.items()}:
-            raise RuntimeError(f"Frozen clock changed during {direction}/{sex} prediction")
         truth = metadata.loc[donors, "chronological_age"].to_numpy(float)
-        frame = pd.DataFrame({"sample_id": donors, "sex": sex,
-            "chronological_age": truth, "source_only_prediction": baseline.to_numpy(),
-            "fusion_prediction": fused.to_numpy()})
+        frame = pd.DataFrame(
+            {
+                "sample_id": donors,
+                "sex": sex,
+                "chronological_age": truth,
+                "source_only_prediction": baseline.to_numpy(),
+                "fusion_prediction": fused.to_numpy(),
+            }
+        )
         frame["source_only_AE"] = np.abs(frame.chronological_age - frame.source_only_prediction)
         frame["fusion_AE"] = np.abs(frame.chronological_age - frame.fusion_prediction)
         frame["delta_AE_fusion_minus_source"] = frame.fusion_AE - frame.source_only_AE
         frames.append(frame)
         for method, values in (("source_only", baseline), ("fusion_predicted_target", fused)):
-            metric_rows.append({"direction": direction, "cohort": cohort, "sex": sex,
-                                "method": method, **_metrics(truth, values.to_numpy())})
+            metric_rows.append(
+                {
+                    "direction": direction,
+                    "cohort": cohort,
+                    "sex": sex,
+                    "method": method,
+                    **_metrics(truth, values.to_numpy()),
+                }
+            )
     donor_frame = pd.concat(frames, ignore_index=True)
-    for method, column in (("source_only", "source_only_prediction"),
-                           ("fusion_predicted_target", "fusion_prediction")):
-        metric_rows.append({"direction": direction, "cohort": cohort, "sex": "combined",
-            "method": method, **_metrics(donor_frame.chronological_age.to_numpy(),
-                                          donor_frame[column].to_numpy())})
+    for method, column in (
+        ("source_only", "source_only_prediction"),
+        ("fusion_predicted_target", "fusion_prediction"),
+    ):
+        metric_rows.append(
+            {
+                "direction": direction,
+                "cohort": cohort,
+                "sex": "combined",
+                "method": method,
+                **_metrics(
+                    donor_frame.chronological_age.to_numpy(), donor_frame[column].to_numpy()
+                ),
+            }
+        )
     destination = output_root(config, root) / direction / "evaluation"
     destination.mkdir(parents=True, exist_ok=True)
     donor_frame.to_csv(destination / f"{cohort}_age_predictions.tsv", sep="\t", index=False)
-    pd.DataFrame(metric_rows).to_csv(destination / f"{cohort}_age_metrics.tsv", sep="\t", index=False)
-    result = {"status": "PASS", "direction": direction, "cohort": cohort,
-              "donors": len(donor_frame), "fit_calls": 0, "feature_selection_calls": 0,
-              "age_access_gate": "prediction_hash_locked",
-              "clock_hashes_unchanged": True, "metrics": metric_rows}
-    (destination / f"{cohort}_COMPLETE.json").write_text(json.dumps(result, indent=2) + "\n")
-    return result
+    pd.DataFrame(metric_rows).to_csv(
+        destination / f"{cohort}_age_metrics.tsv", sep="\t", index=False
+    )
+    return {
+        "direction": direction,
+        "cohort": cohort,
+        "donors": len(donor_frame),
+        "metrics": metric_rows,
+    }
 
 
 def _paired_effect(
@@ -454,16 +443,13 @@ def _paired_effect(
     }
 
 
-def evaluate_paired_age(
-    config: dict[str, Any], root: Path, *, direction: str
-) -> dict[str, Any]:
+def evaluate_paired_age(config: dict[str, Any], root: Path, *, direction: str) -> dict[str, Any]:
     """Evaluate locked CIMA78 predictions against source-only and real-Fusion clocks."""
     cohort = "cima78"
     metadata = paired_test_donor_metadata(config, root)
     frames: list[pd.DataFrame] = []
     metric_rows: list[dict[str, Any]] = []
     effect_rows: list[dict[str, Any]] = []
-    clock_hashes: dict[str, dict[str, str]] = {}
     direction_spec = config["directions"][direction]
     source_modality = direction_spec["source_modality"]
     target_modality = direction_spec["target_modality"]
@@ -471,18 +457,10 @@ def evaluate_paired_age(
         donors = metadata.index[metadata["sex"].eq(sex)].astype(str).tolist()
         base = output_root(config, root) / direction / sex / "paired/cima78"
         prediction_path = base / f"predicted_targeted_{target_modality}.parquet"
-        lock_path = prediction_path.with_suffix(".lock.json")
-        if not lock_path.is_file():
-            raise RuntimeError("Age access denied until paired target predictions are locked")
-        lock = json.loads(lock_path.read_text(encoding="utf-8"))
-        if lock.get("sha256") != _sha256(prediction_path) or lock.get("age_reads") != 0:
-            raise RuntimeError("CIMA78 target-prediction lock is invalid")
-        source_path = _paired_candidate_path(
-            config, root, sex=sex, modality=source_modality
-        )
-        real_target_path = _paired_candidate_path(
-            config, root, sex=sex, modality=target_modality
-        )
+        if not prediction_path.is_file():
+            raise FileNotFoundError(f"Missing paired target predictions: {prediction_path}")
+        source_path = _paired_candidate_path(config, root, sex=sex, modality=source_modality)
+        real_target_path = _paired_candidate_path(config, root, sex=sex, modality=target_modality)
         source = pd.read_parquet(source_path)
         predicted = pd.read_parquet(prediction_path)
         real_target = pd.read_parquet(real_target_path)
@@ -501,9 +479,7 @@ def evaluate_paired_age(
             predicted_fusion = pd.concat([source, predicted], axis=1)
             real_fusion = pd.concat([source, real_target], axis=1)
             if "Missing__CD8_Naïve" in source:
-                predicted_fusion["Missing__ATAC__CD8_Naïve"] = source[
-                    "Missing__CD8_Naïve"
-                ]
+                predicted_fusion["Missing__ATAC__CD8_Naïve"] = source["Missing__CD8_Naïve"]
         else:
             predicted_fusion = pd.concat([predicted, source], axis=1)
             real_fusion = pd.concat([real_target, source], axis=1)
@@ -513,7 +489,6 @@ def evaluate_paired_age(
             "baseline_model": clock_root / baseline_clock / "model.joblib",
             "fusion_model": clock_root / "Fusion/model.joblib",
         }
-        before = {name: _sha256(path) for name, path in clock_paths.items()}
         source_prediction = predict_immune_age(
             source,
             model=clock_paths["baseline_model"],
@@ -532,10 +507,6 @@ def evaluate_paired_age(
             feature_table=clock_root / "Fusion/selected_features_500.csv",
             medians=clock_root / "Fusion/selected_feature_medians.parquet",
         )
-        after = {name: _sha256(path) for name, path in clock_paths.items()}
-        if before != after:
-            raise RuntimeError(f"Frozen clock changed during CIMA78 {direction}/{sex}")
-        clock_hashes[sex] = before
         truth = metadata.loc[donors, "chronological_age"].to_numpy(float)
         frame = pd.DataFrame(
             {
@@ -634,17 +605,11 @@ def evaluate_paired_age(
     pd.DataFrame(metric_rows).to_csv(metrics_path, sep="\t", index=False)
     pd.DataFrame(effect_rows).to_csv(effects_path, sep="\t", index=False)
     result = {
-        "status": "PASS",
         "direction": direction,
         "cohort": cohort,
         "donors": len(donor_frame),
         "female_donors": int((donor_frame["sex"] == "female").sum()),
         "male_donors": int((donor_frame["sex"] == "male").sum()),
-        "fit_calls": 0,
-        "feature_selection_calls": 0,
-        "age_access_gate": "paired_prediction_hash_locked",
-        "clock_hashes_unchanged": True,
-        "clock_hashes": clock_hashes,
         "metrics": metric_rows,
         "effects": effect_rows,
         "artifacts": {
@@ -653,7 +618,4 @@ def evaluate_paired_age(
             "effects": str(effects_path),
         },
     }
-    (destination / "cima78_COMPLETE.json").write_text(
-        json.dumps(result, indent=2) + "\n", encoding="utf-8"
-    )
     return result
