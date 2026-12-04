@@ -6,40 +6,6 @@ import os
 from pathlib import Path
 from typing import Any
 
-import yaml
-
-
-def load_immune_age_config(path: str | Path) -> dict[str, Any]:
-    payload = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
-    if not isinstance(payload, dict) or payload.get("task") != "immune_age":
-        raise ValueError("Immune-age config requires task: immune_age")
-    required = {
-        "dataset_path",
-        "data_root",
-        "output_root",
-        "clock_root",
-        "seed",
-        "scflowdiff",
-        "split",
-        "sexes",
-        "directions",
-        "external_cohorts",
-        "flow_hidden",
-        "datp",
-    }
-    if missing := required.difference(payload):
-        raise ValueError(f"Immune-age config is missing {sorted(missing)}")
-    model = payload["scflowdiff"]
-    for key in ("stage1_steps", "stage2_steps", "batch_size"):
-        if int(model.get(key, 0)) <= 0:
-            raise ValueError(f"scflowdiff.{key} must be positive")
-    split = payload.get("split", {})
-    if split.get("strategy") != "frozen_donor":
-        raise ValueError("Immune-age requires the frozen_donor split")
-    if set(payload.get("directions", {})) != {"rna_to_atac", "atac_to_rna"}:
-        raise ValueError("Both downstream directions must be configured")
-    return payload
-
 
 def _resolve(root: Path, value: str) -> Path:
     path = Path(value)
@@ -56,6 +22,7 @@ def resolve_scflowdiff_environment(
     feature = _resolve(root, sex_config["feature_contract"]).resolve()
     output = _resolve(root, config["output_root"]).resolve() / "shared" / "scflowdiff" / sex
     shared = {
+        "SCFLOW_RNA_COUNTS_H5AD": str(_resolve(root, config["rna_counts_path"]).resolve()),
         "SCFLOW_SEED": "42",
         "SCFLOW_DONOR_SPLIT_CSV": str(split),
         "SCFLOW_DONOR_SPLIT_COLUMN": "benchmark_split",
@@ -110,7 +77,7 @@ def resolve_scflowdiff_environment(
 
 
 def run_scflowdiff(
-    config_path: str | Path,
+    config: dict[str, Any],
     *,
     repository_root: str | Path,
     sex: str,
@@ -120,7 +87,6 @@ def run_scflowdiff(
         raise ValueError("sex must be female or male")
     if stage not in {"stage1", "stage2", "both"}:
         raise ValueError("stage must be stage1, stage2, or both")
-    config = load_immune_age_config(config_path)
     environment = resolve_scflowdiff_environment(config, repository_root, sex)
     old = {key: os.environ.get(key) for key in environment}
     os.environ.update(environment)

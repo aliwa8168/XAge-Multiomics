@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from .contracts import load_translation_config, validate_translation_config
+from .contracts import validate_translation_config
 
 
 def _resolve(root: Path, value: str) -> Path:
@@ -25,6 +25,9 @@ def resolve_environment(config: dict[str, Any], repository_root: str | Path) -> 
     task_probabilities = stage2["task_probabilities"]
     selection = stage2["checkpoint_selection"]
     shared = {
+        "SCFLOW_RNA_COUNTS_H5AD": str(_resolve(root, config["rna_counts_path"]))
+        if config.get("rna_counts_path")
+        else "",
         "SCFLOW_SEED": str(config["seed"]),
         "SCFLOW_TRAIN_FRACTION": str(split["train"]),
         "SCFLOW_VAL_FRACTION": str(split["validation"]),
@@ -61,30 +64,20 @@ def resolve_environment(config: dict[str, Any], repository_root: str | Path) -> 
         "MMFLOW_SELECTION_MMD_STEPS": str(selection["mmd_steps"]),
         "MMFLOW_SELECTION_MMD_WEIGHT": str(selection["mmd_weight"]),
         "MMFLOW_STATS_PATH": str(output / "stage2" / "latent_stats.pt"),
-        "MMFLOW_EVAL_SEED": str(config["seed"]),
-        "MMFLOW_EVAL_BATCH_SIZE": str(stage2["batch_size"]),
-        "MMFLOW_TRANSLATION_STEPS": "50",
-        "MMFLOW_ALIGNED_PCA_COMPONENTS": str(
-            config["evaluation"]["distribution_projection"]["pca_components"]
-        ),
-        "MMFLOW_ALIGNED_REPORT_PATH": str(
-            output / "evaluation" / "translation_full_feature_report.json"
-        ),
-        "MMFLOW_ALIGNED_SUMMARY_PATH": str(
-            output / "evaluation" / "translation_full_feature_summary.md"
-        ),
     }
 
 
 def preflight_translation(
-    config_path: str | Path, *, repository_root: str | Path
+    config: dict[str, Any], *, repository_root: str | Path
 ) -> dict[str, object]:
     """Validate the locked config and model-input file without reading its matrices."""
-    config = load_translation_config(config_path)
     root = Path(repository_root).resolve()
     data = _resolve(root, str(config["dataset_path"])).resolve()
     if not data.is_file():
         raise FileNotFoundError(f"Translation dataset is missing: {data}")
+    if counts := config.get("rna_counts_path"):
+        if not (root / counts).is_file():
+            raise FileNotFoundError(f"CIMA RNA counts missing: {root / counts}. Set SCFLOW_RNA_COUNTS_H5AD.")
     import h5py
 
     with h5py.File(data, "r") as handle:
@@ -113,16 +106,18 @@ def preflight_translation(
 
 
 def run_translation(
-    config_path: str | Path,
+    config: dict[str, Any],
     *,
     repository_root: str | Path,
     stage: str = "both",
+    weights_root: Path | None = None,
 ) -> None:
     """Run selected training stages; evaluation remains an explicit later command."""
     if stage not in {"stage1", "stage2", "evaluate", "both", "all"}:
         raise ValueError("stage must be stage1, stage2, evaluate, both, or all")
-    config = load_translation_config(config_path)
     root = Path(repository_root).resolve()
+    if weights_root is not None and stage != "evaluate":
+        raise ValueError("weights_root applies to evaluation")
     environment = resolve_environment(config, repository_root)
     old = {key: os.environ.get(key) for key in environment}
     os.environ.update(environment)
@@ -138,7 +133,7 @@ def run_translation(
         if stage in {"evaluate", "all"}:
             from scflowdiff.translation.workflow import evaluate_translation
 
-            evaluate_translation(config, repository_root=root)
+            evaluate_translation(config, repository_root=root, weights_root=weights_root)
     finally:
         for key, value in old.items():
             if value is None:

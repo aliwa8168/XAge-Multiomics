@@ -10,9 +10,10 @@ from pathlib import Path
 
 from scflowdiff.downstream.immune_age.external_features import (
     build_external_source_candidates,
-    extract_flow_hidden,
+    extract_flow_latent,
 )
-from scflowdiff.downstream.immune_age.pipeline import load_immune_age_config, run_scflowdiff
+from scflowdiff.downstream.immune_age.pipeline import run_scflowdiff
+from scflowdiff.experiments import immune_age_config
 from scflowdiff.downstream.immune_age.workflow import (
     evaluate_external_age,
     evaluate_paired_age,
@@ -30,7 +31,6 @@ FULL_PIPELINE_STAGES = EXTERNAL_STAGES + PAIRED_STAGES
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run the complete seed42 immune-age workflow")
-    parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--repository-root", type=Path, default=Path.cwd())
     parser.add_argument(
         "--stage",
@@ -50,6 +50,10 @@ def main() -> None:
             "all",
         ),
     )
+    parser.add_argument(
+        "--weights-root", type=Path, help="Model directory for paired_all inference"
+    )
+    parser.add_argument("--output-root", type=Path, help="Directory for run artifacts")
     parser.add_argument("--sex", choices=("female", "male", "both"), default="both")
     parser.add_argument(
         "--direction", choices=("rna_to_atac", "atac_to_rna", "both"), default="both"
@@ -59,10 +63,13 @@ def main() -> None:
         action="store_true",
         help="Parallelize sex-specific backbones and independent DATP/prediction/evaluation jobs",
     )
-    parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     root = args.repository_root.resolve()
-    config = load_immune_age_config(args.config)
+    config = immune_age_config()
+    if args.weights_root is not None and args.stage != "paired_all":
+        parser.error("--weights-root applies to paired_all")
+    if args.output_root is not None and args.stage != "paired_all":
+        parser.error("--output-root applies to paired_all")
     sexes = ("female", "male") if args.sex == "both" else (args.sex,)
     directions = ("rna_to_atac", "atac_to_rna") if args.direction == "both" else (args.direction,)
     if args.stage == "all":
@@ -70,6 +77,8 @@ def main() -> None:
     elif args.stage == "downstream":
         stages = DOWNSTREAM_STAGES
     elif args.stage == "paired_all":
+        config["weights_root"] = str(args.weights_root or config["output_root"])
+        config["output_root"] = str(args.output_root or config["output_root"])
         stages = PAIRED_STAGES
     else:
         stages = (args.stage,)
@@ -90,15 +99,12 @@ def main() -> None:
                 "scflowdiff.cli.run_immune_age_pipeline",
                 "--repository-root",
                 str(root),
-                "--config",
-                str(args.config.resolve()),
                 "--stage",
                 "backbone",
                 "--sex",
                 sex,
                 "--direction",
                 "both",
-                "--worker",
             ]
             process = subprocess.Popen(
                 command,
@@ -132,13 +138,13 @@ def main() -> None:
 
     for stage in stages:
         if stage == "preflight":
-            results[stage] = preflight(args.config, root)
+            results[stage] = preflight(config, root)
         elif stage == "backbone":
             if args.parallel and len(sexes) > 1:
                 results[stage] = parallel_backbones()
             else:
                 for sex in sexes:
-                    run_scflowdiff(args.config, repository_root=root, sex=sex, stage="both")
+                    run_scflowdiff(config, repository_root=root, sex=sex, stage="both")
                 results[stage] = {"sexes": list(sexes)}
         elif stage == "features":
             paths = []
@@ -147,7 +153,7 @@ def main() -> None:
                 for sex in sexes:
                     paths.append(
                         str(
-                            extract_flow_hidden(
+                            extract_flow_latent(
                                 config, root, sex=sex, direction=direction, cohort=None
                             )
                         )
@@ -161,7 +167,7 @@ def main() -> None:
                     )
                     paths.append(
                         str(
-                            extract_flow_hidden(
+                            extract_flow_latent(
                                 config, root, sex=sex, direction=direction, cohort=cohort
                             )
                         )
@@ -228,7 +234,7 @@ def main() -> None:
                 for sex in sexes:
                     paths.append(
                         str(
-                            extract_flow_hidden(
+                            extract_flow_latent(
                                 config,
                                 root,
                                 sex=sex,

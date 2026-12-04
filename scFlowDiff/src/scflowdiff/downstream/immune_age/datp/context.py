@@ -10,6 +10,13 @@ from sklearn.decomposition import PCA
 from sklearn.linear_model import Ridge
 
 
+def observed_source_donors(source: pd.DataFrame, modality: str, cell_type: str) -> pd.Index:
+    flag = f"Missing__ATAC__{cell_type}" if modality == "atac" else f"Missing__{cell_type}"
+    if flag in source:
+        return source.index[source[flag].eq(0).fillna(False)]
+    return source.index
+
+
 def fit_scaler(values: np.ndarray, variance_floor: float) -> dict[str, np.ndarray]:
     values = np.asarray(values, dtype=np.float64)
     mean = values.mean(axis=0)
@@ -31,6 +38,18 @@ def apply_scaler(values: np.ndarray, state: dict[str, np.ndarray], clip_z: float
     return result
 
 
+def _observed_source(frame: pd.DataFrame, modality: str) -> pd.DataFrame:
+    """Recover missing entries even if the candidate table was already imputed."""
+    frame = frame.copy()
+    flag_prefix = "Missing__ATAC__" if modality == "atac" else "Missing__"
+    for flag in frame.columns[frame.columns.str.startswith(flag_prefix)]:
+        state = flag[len(flag_prefix) :]
+        prefix = f"ATAC__{state}__" if modality == "atac" else f"{state}__"
+        columns = frame.columns[frame.columns.str.startswith(prefix)]
+        frame.loc[frame[flag].ne(0), columns] = np.nan
+    return frame
+
+
 def fit_design_state(
     frame: pd.DataFrame,
     cell_type: str,
@@ -48,6 +67,10 @@ def fit_design_state(
     if source_modality not in {"rna", "atac"}:
         raise ValueError(f"Unsupported source modality: {source_modality!r}")
     feature_order = frame.columns.astype(str).tolist()
+    # ATAC candidate tables carry NaN for unmeasured states. Fit fills inside each fold.
+    frame = _observed_source(frame, source_modality)
+    source_fill = frame.median().fillna(0.0)
+    frame = frame.fillna(source_fill)
     local_prefix = f"{cell_type}__" if source_modality == "rna" else f"ATAC__{cell_type}__"
     local_columns = [x for x in feature_order if x.startswith(local_prefix)]
     if not local_columns:
@@ -72,6 +95,7 @@ def fit_design_state(
     final_scaler = fit_scaler(combined, variance_floor)
     state = {
         "feature_order": feature_order,
+        "source_fill": source_fill,
         "source_modality": source_modality,
         "local_prefix": local_prefix,
         "local_columns": local_columns,
@@ -90,6 +114,7 @@ def fit_design_state(
 def transform_design(frame: pd.DataFrame, state: dict[str, Any]) -> np.ndarray:
     if frame.columns.astype(str).tolist() != list(state["feature_order"]):
         raise ValueError("Source feature names or order differ from the fitted DATP contract")
+    frame = _observed_source(frame, state["source_modality"]).fillna(state["source_fill"])
     clip_z = float(state["clip_z"])
     global_scaled = apply_scaler(frame.to_numpy(float), state["global_scaler"], clip_z)
     global_scores = state["global_pca"].transform(global_scaled)

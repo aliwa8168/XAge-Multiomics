@@ -9,9 +9,7 @@ import pandas as pd
 
 from scflowdiff.downstream.immune_age.datp import (
     fit_datp_bundle,
-    fit_reverse_datp_bundle,
-    load_flow_hidden,
-    load_flow_hidden_with_context,
+    load_flow_latent,
 )
 
 
@@ -21,7 +19,7 @@ def main() -> None:
     parser.add_argument("--sex", required=True, choices=("female", "male"))
     parser.add_argument("--source", required=True, type=Path)
     parser.add_argument("--target", required=True, type=Path)
-    parser.add_argument("--flow-hidden", required=True, type=Path)
+    parser.add_argument("--flow-latent", required=True, type=Path)
     parser.add_argument("--target-contract", required=True, type=Path)
     parser.add_argument("--feature-contract", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
@@ -35,34 +33,19 @@ def main() -> None:
         target_table = target_table.loc[keep].copy()
     feature = json.loads(args.feature_contract.read_text(encoding="utf-8"))
     cell_types = [str(value) for value in feature["cell_types"]]
-    if args.direction == "atac_to_rna":
-        hidden, source_context, lookup = load_flow_hidden_with_context(args.flow_hidden)
-        bundle = fit_reverse_datp_bundle(
-            source,
-            target,
-            hidden,
-            source_context,
-            lookup,
-            target_table,
-            cell_types,
-            sex=args.sex,
-            seed=42,
-            folds=5,
-        )
-    else:
-        hidden, lookup = load_flow_hidden(args.flow_hidden)
-        bundle = fit_datp_bundle(
-            source,
-            target,
-            hidden,
-            lookup,
-            target_table,
-            cell_types,
-            sex=args.sex,
-            direction=args.direction,
-            seed=42,
-            folds=5,
-        )
+    latent, lookup = load_flow_latent(args.flow_latent, direction=args.direction)
+    bundle = fit_datp_bundle(
+        source,
+        target,
+        latent,
+        lookup,
+        target_table,
+        cell_types,
+        sex=args.sex,
+        direction=args.direction,
+        seed=42,
+        folds=5,
+    )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(bundle, args.output, compress=3)
     report = {

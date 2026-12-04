@@ -11,7 +11,7 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.exceptions import ConvergenceWarning
 from sklearn.model_selection import KFold
 
-from .context import fit_design_state, transform_design
+from .context import fit_design_state, observed_source_donors, transform_design
 from .directions import RNA_TO_ATAC, DirectionSpec, get_direction
 from .features import fit_feature_state, transform_features
 
@@ -87,8 +87,8 @@ def _score(truth: np.ndarray, prediction: np.ndarray) -> dict[str, float]:
 def fit_datp_bundle(
     source: pd.DataFrame,
     target: pd.DataFrame,
-    flow_hidden: np.ndarray,
-    hidden_lookup: dict[tuple[str, int], int],
+    flow_latent: np.ndarray,
+    latent_lookup: dict[tuple[str, int], int],
     target_table: pd.DataFrame,
     cell_types: list[str],
     *,
@@ -104,12 +104,19 @@ def fit_datp_bundle(
     local_residual_ridge_alpha: float = 10.0,
     variance_floor: float = 1e-4,
     clip_z: float = 8.0,
-    pls_scale: bool = False,
-    pls_max_iter: int = 5000,
-    pls_tolerance: float = 1e-5,
+    pls_scale: bool | None = None,
+    pls_max_iter: int | None = None,
+    pls_tolerance: float | None = None,
 ) -> dict[str, Any]:
     """Fit one DATP direction with every transform learned inside its OOF fold."""
     spec = get_direction(direction)
+    reverse = spec.source_modality == "atac"
+    if pls_scale is None:
+        pls_scale = reverse
+    if pls_max_iter is None:
+        pls_max_iter = 2000 if reverse else 5000
+    if pls_tolerance is None:
+        pls_tolerance = 1e-6 if reverse else 1e-5
     source, target = source.copy(), target.copy()
     source.index, target.index = source.index.astype(str), target.index.astype(str)
     donors = source.index.tolist()
@@ -139,12 +146,12 @@ def fit_datp_bundle(
         cell_type_id = cell_types.index(cell_type)
         columns = table["feature"].astype(str).tolist()
         available = _available(
-            donors,
+            observed_source_donors(source, spec.source_modality, cell_type).tolist(),
             cell_type,
             cell_type_id,
             columns,
             target,
-            hidden_lookup,
+            latent_lookup,
             spec.target_modality,
         )
         position = {donor: index for index, donor in enumerate(available)}
@@ -163,47 +170,37 @@ def fit_datp_bundle(
             valid_design = transform_design(source.loc[fold_valid], design_state)
             train_design_lookup = dict(zip(fold_train, train_design))
             valid_design_lookup = dict(zip(fold_valid, valid_design))
-            train_kept = _available(
-                fold_train,
-                cell_type,
-                cell_type_id,
-                columns,
-                target,
-                hidden_lookup,
-                spec.target_modality,
-            )
-            valid_kept = _available(
-                fold_valid,
-                cell_type,
-                cell_type_id,
-                columns,
-                target,
-                hidden_lookup,
-                spec.target_modality,
-            )
+            train_kept = [donor for donor in fold_train if donor in position]
+            valid_kept = [donor for donor in fold_valid if donor in position]
+            if not valid_kept:
+                continue
+            if len(train_kept) < 3:
+                raise ValueError(
+                    f"Insufficient observed training labels for {cell_type}, fold {fold_index}"
+                )
             feature_state = fit_feature_state(
-                flow_hidden[_rows(train_kept, cell_type_id, hidden_lookup)],
+                flow_latent[_rows(train_kept, cell_type_id, latent_lookup)],
                 np.stack([train_design_lookup[x] for x in train_kept]),
                 pca_components=flow_pca_components,
                 whiten=flow_pca_whiten,
                 seed=seed + 2000 + ct_index * 100 + fold_index,
             )
             x_train = transform_features(
-                flow_hidden[_rows(train_kept, cell_type_id, hidden_lookup)],
+                flow_latent[_rows(train_kept, cell_type_id, latent_lookup)],
                 np.stack([train_design_lookup[x] for x in train_kept]),
                 feature_state,
             )
             x_valid = transform_features(
-                flow_hidden[_rows(valid_kept, cell_type_id, hidden_lookup)],
+                flow_latent[_rows(valid_kept, cell_type_id, latent_lookup)],
                 np.stack([valid_design_lookup[x] for x in valid_kept]),
                 feature_state,
             )
             scaler = _target_scaler(target.loc[train_kept, columns].to_numpy(float))
-            y_train = np.clip(
-                (target.loc[train_kept, columns].to_numpy(float) - scaler["mean"]) / scaler["sd"],
-                -clip_z,
-                clip_z,
-            )
+            y_train = (target.loc[train_kept, columns].to_numpy(float) - scaler["mean"]) / scaler[
+                "sd"
+            ]
+            if not reverse:
+                y_train = np.clip(y_train, -clip_z, clip_z)
             for requested in pls_components:
                 model, used, warned = _fit_pls(
                     x_train,
@@ -246,31 +243,25 @@ def fit_datp_bundle(
 
         design_state, _ = fit_context(source, cell_type, seed + ct_index * 100)
         design = transform_design(source, design_state)
-        kept = _available(
-            donors,
-            cell_type,
-            cell_type_id,
-            columns,
-            target,
-            hidden_lookup,
-            spec.target_modality,
-        )
+        kept = available
         design_lookup = dict(zip(donors, design))
         feature_state = fit_feature_state(
-            flow_hidden[_rows(kept, cell_type_id, hidden_lookup)],
+            flow_latent[_rows(kept, cell_type_id, latent_lookup)],
             np.stack([design_lookup[x] for x in kept]),
             pca_components=flow_pca_components,
             whiten=flow_pca_whiten,
             seed=seed + 2000 + ct_index * 100,
         )
         x = transform_features(
-            flow_hidden[_rows(kept, cell_type_id, hidden_lookup)],
+            flow_latent[_rows(kept, cell_type_id, latent_lookup)],
             np.stack([design_lookup[x] for x in kept]),
             feature_state,
         )
         target_values = target.loc[kept, columns].to_numpy(float)
         scaler = _target_scaler(target_values)
-        y = np.clip((target_values - scaler["mean"]) / scaler["sd"], -clip_z, clip_z)
+        y = (target_values - scaler["mean"]) / scaler["sd"]
+        if not reverse:
+            y = np.clip(y, -clip_z, clip_z)
         model, used, warned = _fit_pls(
             x,
             y,
@@ -301,7 +292,8 @@ def fit_datp_bundle(
         "source_modality": spec.source_modality,
         "target_modality": spec.target_modality,
         "flow_mode": spec.flow_mode,
-        "hidden_stream": spec.hidden_stream,
+        "target_stream": spec.target_stream,
+        "representation": "target_private_latent_endpoint",
         "architecture": (
             f"FlowPCA{flow_pca_components}_whiten__"
             f"Global{spec.source_modality.upper()}PCA{global_components}__"

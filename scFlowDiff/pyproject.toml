@@ -10,13 +10,13 @@ readme = "README.md"
 requires-python = ">=3.10,<3.12"
 license = {text = "LicenseRef-Pending"}
 dependencies = [
+  "filelock>=3",
   "h5py>=3.10",
   "joblib==1.5.3",
   "muon>=0.1.7,<0.2",
   "numpy==1.26.4",
   "pandas>=2.0,<2.2",
   "pyarrow>=14,<26",
-  "pyyaml>=6",
   "scikit-learn==1.7.2",
   "scipy>=1.11,<1.12",
   "torch>=2.5,<2.6",

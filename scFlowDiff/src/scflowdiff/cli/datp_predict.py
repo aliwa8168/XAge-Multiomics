@@ -7,8 +7,7 @@ import pandas as pd
 
 from scflowdiff.downstream.immune_age.datp import (
     load_datp,
-    load_flow_hidden,
-    load_flow_hidden_with_context,
+    load_flow_latent,
     predict_targeted_modality,
 )
 
@@ -18,22 +17,17 @@ def main() -> None:
     parser.add_argument("--model", required=True, type=Path)
     parser.add_argument("--direction", required=True, choices=("rna_to_atac", "atac_to_rna"))
     parser.add_argument("--source-features", required=True, type=Path)
-    parser.add_argument("--flow-hidden", required=True, type=Path)
+    parser.add_argument("--flow-latent", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     source = pd.read_parquet(args.source_features)
-    source_context = None
-    if args.direction == "atac_to_rna":
-        hidden, source_context, lookup = load_flow_hidden_with_context(args.flow_hidden)
-    else:
-        hidden, lookup = load_flow_hidden(args.flow_hidden)
+    latent, lookup = load_flow_latent(args.flow_latent, direction=args.direction)
     prediction = predict_targeted_modality(
         load_datp(args.model),
         source,
-        hidden,
+        latent,
         lookup,
         direction=args.direction,
-        source_context=source_context,
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     if args.output.suffix == ".parquet":

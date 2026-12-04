@@ -1,0 +1,11 @@
+/outputs/
+*.h5ad
+*.h5mu
+*.ckpt
+!/pretrained/**/stage1/best.ckpt
+!/pretrained/**/stage2/best_ema.ckpt
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ruff_cache/
+.pytest_cache/

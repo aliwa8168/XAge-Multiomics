@@ -1,6 +1,6 @@
 """Paired-cell bidirectional translation workflow."""
 
-from .contracts import load_translation_config, validate_translation_config
+from .contracts import validate_translation_config
 from .evaluation import (
     FullTestDistributionAccumulator,
     StreamingAtacMetrics,
@@ -18,7 +18,6 @@ __all__ = [
     "StreamingCellTypeProfiles",
     "StreamingFeaturePearson",
     "StreamingRnaMetrics",
-    "load_translation_config",
     "markdown_table_without_w2_lisi",
     "preflight_translation",
     "resolve_environment",

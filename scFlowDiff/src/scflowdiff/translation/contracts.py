@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
-
-import yaml
 
 
 def validate_translation_config(config: dict[str, Any]) -> dict[str, Any]:
@@ -19,6 +16,8 @@ def validate_translation_config(config: dict[str, Any]) -> dict[str, Any]:
         for key in ("max_steps", "batch_size", "validation_every"):
             if int(settings.get(key, 0)) <= 0:
                 raise ValueError(f"{stage}.{key} must be positive")
+    if int(config.get("evaluation", {}).get("batch_size", config["stage2"]["batch_size"])) < 1:
+        raise ValueError("evaluation.batch_size must be positive")
     probabilities = config["stage2"].get("task_probabilities", {})
     if (
         set(probabilities) != {"rna_to_atac", "atac_to_rna", "joint"}
@@ -35,11 +34,3 @@ def validate_translation_config(config: dict[str, Any]) -> dict[str, Any]:
     if directions != {"rna_to_atac", "atac_to_rna"}:
         raise ValueError("Translation must enable both RNA-to-ATAC and ATAC-to-RNA")
     return config
-
-
-def load_translation_config(path: str | Path) -> dict[str, Any]:
-    path = Path(path)
-    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
-    if not isinstance(payload, dict):
-        raise ValueError(f"Expected a mapping in {path}")
-    return validate_translation_config(payload)

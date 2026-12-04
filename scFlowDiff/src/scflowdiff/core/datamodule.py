@@ -10,6 +10,7 @@ import torch
 from pytorch_lightning import LightningDataModule
 from torch.utils.data import DataLoader, Dataset
 
+from scflowdiff.core.cima_inputs import aligned_rna_counts, canonical_cell_types, check_paired_rows
 from scflowdiff.core.constants import ModelEnum
 
 
@@ -460,9 +461,11 @@ class MultimodalMuDataModule(LightningDataModule):
         feature_contract_path: Path | None = None,
         seed: int = 42,
         num_workers: int = 0,
+        rna_counts_path: str | Path | None = None,
     ):
         super().__init__()
         self.h5mu_path = Path(h5mu_path)
+        self.rna_counts_path = Path(rna_counts_path) if rna_counts_path else None
         self.batch_size = batch_size
         self.test_batch_size = test_batch_size or batch_size
         self.rna_seq_len = rna_seq_len
@@ -1003,11 +1006,23 @@ class MultimodalMuDataModule(LightningDataModule):
         else:
             import muon as mu
 
-            mdata = mu.read(self.h5mu_path)
+            # With an external UMI source, only ATAC X is needed in memory.
+            mdata = mu.read(self.h5mu_path, backed="r" if self.rna_counts_path else None)
             if "rna" not in mdata.mod or "atac" not in mdata.mod:
                 raise ValueError("Expected MuData modalities named 'rna' and 'atac'")
-            rna = mdata.mod["rna"].X
-            atac = mdata.mod["atac"].X
+            if self.rna_counts_path:
+                try:
+                    backed_atac = mdata.mod["atac"].X
+                    atac = (
+                        backed_atac.to_memory()
+                        if hasattr(backed_atac, "to_memory")
+                        else backed_atac[:]
+                    )
+                finally:
+                    mdata.file.close()
+            else:
+                rna = mdata.mod["rna"].X
+                atac = mdata.mod["atac"].X
             cell_type_encoded = None
             if "cell_type" in mdata.mod["rna"].obs:
                 cell_type_values = np.asarray(mdata.mod["rna"].obs["cell_type"].astype(str).values)
@@ -1027,6 +1042,7 @@ class MultimodalMuDataModule(LightningDataModule):
             rna_feature_names = np.asarray(mdata.mod["rna"].var_names.astype(str), dtype=object)
             atac_feature_names = np.asarray(mdata.mod["atac"].var_names.astype(str), dtype=object)
 
+        selected_rows = None
         if feature_contract is not None:
             rna_columns = np.asarray(feature_contract["rna_feature_indices"], dtype=np.int64)
             atac_columns = np.asarray(feature_contract["atac_feature_indices"], dtype=np.int64)
@@ -1040,7 +1056,10 @@ class MultimodalMuDataModule(LightningDataModule):
                 raise ValueError(
                     "Feature-contracted training requires donor and cell-type metadata"
                 )
-            allowed_cell_types = [str(value) for value in feature_contract["cell_types"]]
+            cell_type_values = canonical_cell_types(cell_type_values)
+            allowed_cell_types = canonical_cell_types(feature_contract["cell_types"]).tolist()
+            if len(set(allowed_cell_types)) != len(allowed_cell_types):
+                raise ValueError("Duplicate canonical cell-state name in feature contract")
             allowed_donors = None
             if self.donor_split_csv is not None:
                 with self.donor_split_csv.open(newline="", encoding="utf-8") as handle:
@@ -1052,7 +1071,8 @@ class MultimodalMuDataModule(LightningDataModule):
             selected_rows = np.flatnonzero(keep).astype(np.int64)
             if not len(selected_rows):
                 raise ValueError("No cells remain after applying the frozen feature contract")
-            rna = MatrixView(rna, rows=selected_rows, columns=rna_columns)
+            if self.rna_counts_path is None:
+                rna = MatrixView(rna, rows=selected_rows, columns=rna_columns)
             atac = MatrixView(atac, rows=selected_rows, columns=atac_columns)
             donor_ids = np.asarray(donor_ids, dtype=str)[selected_rows]
             cell_type_values = np.asarray(cell_type_values, dtype=str)[selected_rows]
@@ -1064,6 +1084,21 @@ class MultimodalMuDataModule(LightningDataModule):
                 [self.cell_type_mapping[value] for value in cell_type_values],
                 dtype=np.int64,
             )
+        if self.rna_counts_path:
+            import h5py
+
+            with h5py.File(self.h5mu_path, "r") as handle:
+                check_paired_rows(handle)
+                original_ids = handle["mod/rna/obs/original_cell_id"].asstr()[:]
+            if selected_rows is not None:
+                original_ids = original_ids[selected_rows]
+            genes = expected_rna if feature_contract is not None else rna_feature_names
+            cache_dir = (
+                self.split_manifest_path.parent / "aligned_rna_counts_v1"
+                if self.split_manifest_path
+                else None
+            )
+            rna = aligned_rna_counts(self.rna_counts_path, original_ids, genes, cache_dir)
         dataset = MultimodalMuDataDataset(
             rna,
             atac,
@@ -1088,6 +1123,18 @@ class MultimodalMuDataModule(LightningDataModule):
             n_peaks=dataset.n_peaks,
             donor_ids=donor_ids,
         )
+        if feature_contract is not None:
+            self.split_info["cell_type_counts"] = {}
+            for split_name, indices in (("train", train_indices), ("validation", val_indices)):
+                counts = np.bincount(cell_type_encoded[indices], minlength=len(allowed_cell_types))
+                self.split_info["cell_type_counts"][split_name] = dict(
+                    zip(allowed_cell_types, counts.tolist())
+                )
+            missing = [
+                state for state, n in self.split_info["cell_type_counts"]["train"].items() if n == 0
+            ]
+            if missing:
+                raise ValueError(f"Contracted states absent from backbone training: {missing}")
         self.train_dataset = torch.utils.data.Subset(dataset, train_indices)
         self.val_dataset = torch.utils.data.Subset(dataset, val_indices)
         self.test_dataset = torch.utils.data.Subset(dataset, test_indices)
